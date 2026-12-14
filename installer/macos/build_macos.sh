@@ -112,7 +112,8 @@ PY="$VENV/bin/python"
 "$PY" - <<'PYMANIFEST'
 import importlib.metadata as md
 for pkg in ("torch", "torchvision", "torchaudio", "numpy", "opencv-python",
-            "ctranslate2", "faster-whisper", "sherpa-onnx", "pillow", "pyobjc-core"):
+            "ctranslate2", "faster-whisper", "sherpa-onnx", "pillow", "pyobjc-core",
+            "librosa", "numba", "llvmlite"):
     try:
         print(f"[manifest] {pkg}={md.version(pkg)}")
     except md.PackageNotFoundError:
