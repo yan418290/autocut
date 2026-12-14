@@ -1,0 +1,858 @@
+/* ============================================================
+   三种模式页面（本机整集原创解说 / 智能混剪 / AI 配音）
+   工作台化展示层
+   - 左侧流程导航 + 单步工作区（默认分步，可切换全览）
+   - 仅调整布局、尺寸、排版与选中态视觉
+   - 不改动任何表单结构、ID、事件与业务逻辑
+   ============================================================ */
+
+body.gx-legacy.mode-workbench {
+    padding: 72px 22px 40px !important;
+    --mw-accent: var(--gx-accent, #ff3b5c);
+    --mw-accent-soft: rgba(255, 59, 92, .1);
+    --mw-line: var(--gx-glass-border-soft, rgba(148, 163, 184, .16));
+    --mw-rail-w: 252px;
+}
+
+/* ---------- 页面头部：压成一条工作台标题栏 ---------- */
+body.mode-workbench .page-banner {
+    max-width: 1360px !important;
+    margin: 0 auto 14px !important;
+    padding: 14px 20px !important;
+    border-radius: 15px !important;
+    box-shadow: var(--gx-shadow-soft, 0 10px 28px -18px rgba(0, 0, 0, .3)) !important;
+    display: flex !important;
+    align-items: center !important;
+    flex-wrap: wrap !important;
+    column-gap: 16px !important;
+    row-gap: 2px !important;
+}
+
+body.mode-workbench .page-banner h1 {
+    font-size: 18px !important;
+    line-height: 1.3 !important;
+    margin: 0 !important;
+    white-space: nowrap;
+}
+
+body.mode-workbench .page-banner p {
+    font-size: 12px !important;
+    line-height: 1.4 !important;
+    margin: 0 !important;
+    opacity: .82;
+}
+
+/* 原提示卡并入标题栏后的说明行：与副标题合成一行，弱化显示 */
+body.mode-workbench .page-banner .banner-tip {
+    flex: 0 0 100% !important;
+    font-size: 11px !important;
+    line-height: 1.5 !important;
+    margin: 2px 0 0 !important;
+    opacity: .8;
+}
+
+/* ---------- 主容器 ---------- */
+body.mode-workbench .container {
+    max-width: 1360px !important;
+    margin: 0 auto 26px !important;
+    padding: 18px !important;
+    border-radius: 18px !important;
+}
+
+/* ---------- 双栏：左侧流程导航 + 右侧内容 ---------- */
+body.mode-workbench .layout-two-cols {
+    display: grid !important;
+    grid-template-columns: var(--mw-rail-w) minmax(0, 1fr) !important;
+    /* 只用列间距：左侧导航跨越 999 行，若保留行间距会为每个空行叠加 18px，撑出大量空白 */
+    column-gap: 18px !important;
+    row-gap: 0 !important;
+    align-items: start !important;
+}
+
+body.mode-workbench .layout-two-cols > * {
+    grid-column: 2 !important;
+    min-width: 0 !important;
+}
+
+/* 行间距改为内容块自身下边距，避免空行产生高度 */
+body.mode-workbench .layout-two-cols > :not(.mode-rail) {
+    margin-bottom: 18px !important;
+}
+
+body.mode-workbench .layout-two-cols > .mode-rail {
+    grid-column: 1 !important;
+    grid-row: 1 / span 999 !important;
+}
+
+/* 最近项目栏目：按需求整体隐藏（保留 DOM 与数据逻辑） */
+body.mode-workbench .recent-panel {
+    display: none !important;
+}
+
+/* ---------- 左侧流程导航 ---------- */
+body.mode-workbench .mode-rail {
+    position: sticky;
+    top: 76px;
+    align-self: start;
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 100px);
+    padding: 11px;
+    border: 1px solid var(--gx-glass-border, rgba(255, 255, 255, .12));
+    border-radius: 14px;
+    background: var(--gx-glass-bg-strong, rgba(255, 255, 255, .9));
+    box-shadow: var(--gx-shadow-soft, 0 10px 28px -18px rgba(0, 0, 0, .3));
+    backdrop-filter: var(--gx-glass-blur, blur(20px));
+    -webkit-backdrop-filter: var(--gx-glass-blur, blur(20px));
+    overflow: hidden;
+}
+
+body.mode-workbench .mode-rail-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 1px 2px 9px;
+    border-bottom: 1px solid var(--mw-line);
+    margin-bottom: 8px;
+}
+
+body.mode-workbench .mode-rail-title {
+    flex: 1 1 auto;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .14em;
+    color: var(--gx-text-dim);
+    white-space: nowrap;
+}
+
+body.mode-workbench .mode-rail-progress {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--gx-text-dim);
+    opacity: .8;
+}
+
+body.mode-workbench .mode-rail-toggle {
+    appearance: none;
+    border: 1px solid var(--mw-line);
+    background: transparent;
+    color: var(--gx-text-dim);
+    font-size: 11px;
+    line-height: 1;
+    padding: 4px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-family: inherit;
+    white-space: nowrap;
+    transition: color .16s ease, background-color .16s ease, border-color .16s ease;
+}
+
+body.mode-workbench .mode-rail-toggle:hover {
+    color: var(--gx-text);
+    border-color: rgba(255, 59, 92, .45);
+    background: var(--mw-accent-soft);
+}
+
+body.mode-workbench .mode-rail-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 1px 2px 2px;
+    margin: 0 -2px;
+    scrollbar-width: thin;
+}
+
+body.mode-workbench .mode-rail-list::-webkit-scrollbar {
+    width: 4px;
+}
+
+body.mode-workbench .mode-rail-list::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, .35);
+    border-radius: 4px;
+}
+
+body.mode-workbench .mode-rail-item[hidden] {
+    display: none !important;
+}
+
+body.mode-workbench .mode-rail-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    padding: 7px 9px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--gx-text-dim);
+    font-size: 12.5px;
+    font-family: inherit;
+    line-height: 1.35;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color .16s ease, color .16s ease;
+}
+
+body.mode-workbench .mode-rail-item:hover {
+    background: rgba(148, 163, 184, .13);
+    color: var(--gx-text);
+}
+
+body.mode-workbench .mode-rail-item.is-active {
+    background: var(--mw-accent-soft);
+    color: var(--gx-text);
+    font-weight: 600;
+}
+
+body.mode-workbench .mode-rail-item.is-active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 7px;
+    bottom: 7px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--mw-accent);
+}
+
+body.mode-workbench .mode-rail-num {
+    flex: 0 0 auto;
+    min-width: 24px;
+    height: 21px;
+    padding: 0 5px;
+    display: inline-grid;
+    place-items: center;
+    border-radius: 6px;
+    background: rgba(148, 163, 184, .16);
+    color: inherit;
+    font-size: 10.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: .01em;
+    transition: background-color .16s ease, color .16s ease;
+}
+
+body.mode-workbench .mode-rail-item.is-active .mode-rail-num {
+    background: var(--mw-accent);
+    color: #fff;
+}
+
+body.mode-workbench .mode-rail-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 导航底部：上一步 / 下一步 */
+body.mode-workbench .mode-rail-foot {
+    display: flex;
+    gap: 6px;
+    padding-top: 9px;
+    margin-top: 8px;
+    border-top: 1px solid var(--mw-line);
+}
+
+body.mode-workbench .mode-rail-nav {
+    flex: 1 1 0;
+    height: 31px;
+    border: 1px solid var(--mw-line);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--gx-text-dim);
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+    transition: color .16s ease, background-color .16s ease, border-color .16s ease, opacity .16s ease;
+}
+
+body.mode-workbench .mode-rail-nav:hover:not(:disabled) {
+    color: var(--gx-text);
+    border-color: rgba(255, 59, 92, .4);
+    background: var(--mw-accent-soft);
+}
+
+body.mode-workbench .mode-rail-nav:disabled {
+    opacity: .38;
+    cursor: default;
+}
+
+/* ---------- 分步工作区 ---------- */
+body.mode-workbench.mw-wizard .mw-page {
+    display: none !important;
+}
+
+body.mode-workbench.mw-wizard .mw-page.mw-current {
+    display: block !important;
+}
+
+body.mode-workbench.mw-wizard .steps:not(:has(> .mw-page.mw-current)),
+body.mode-workbench.mw-wizard .sections:not(:has(> .mw-page.mw-current)) {
+    display: none !important;
+}
+
+/* ---------- 步骤 / 分区：紧凑并支持折叠 ---------- */
+body.mode-workbench :is(.step, .section) {
+    padding: 17px 19px !important;
+    border-radius: 14px !important;
+    scroll-margin-top: 84px;
+    transition: border-color .18s ease, background-color .18s ease;
+}
+
+body.mode-workbench .steps {
+    gap: 13px !important;
+}
+
+body.mode-workbench .sections {
+    gap: 13px !important;
+}
+
+body.mode-workbench :is(.step-title, .section-title) {
+    display: flex !important;
+    align-items: center !important;
+    gap: 9px !important;
+    font-size: 15px !important;
+    line-height: 1.35 !important;
+    font-weight: 700 !important;
+    margin: 0 0 12px !important;
+    padding-bottom: 10px !important;
+    border-bottom: 1px solid var(--mw-line) !important;
+    -webkit-text-fill-color: currentColor !important;
+    background: none !important;
+}
+
+body.mode-workbench .step-title .step-number {
+    flex: 0 0 auto;
+    width: auto !important;
+    min-width: 25px !important;
+    height: 25px !important;
+    padding: 0 6px !important;
+    font-size: 11px !important;
+    border-radius: 7px !important;
+    display: inline-grid !important;
+    place-items: center !important;
+    margin: 0 !important;
+}
+
+body.mode-workbench .mode-collapse-btn {
+    margin-left: auto;
+    flex: 0 0 23px;
+    width: 23px;
+    height: 23px;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--mw-line);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--gx-text-dim);
+    cursor: pointer;
+    transition: color .16s ease, background-color .16s ease, border-color .16s ease;
+}
+
+body.mode-workbench .mode-collapse-btn:hover {
+    color: var(--gx-text);
+    background: rgba(148, 163, 184, .14);
+    border-color: rgba(255, 59, 92, .4);
+}
+
+body.mode-workbench .mode-collapse-btn svg {
+    width: 12px;
+    height: 12px;
+    transition: transform .18s ease;
+}
+
+body.mode-workbench :is(.step, .section).is-collapsed {
+    padding-bottom: 13px !important;
+}
+
+body.mode-workbench :is(.step, .section).is-collapsed > :not(.step-title):not(.section-title) {
+    display: none !important;
+}
+
+body.mode-workbench :is(.step, .section).is-collapsed > :is(.step-title, .section-title) {
+    margin-bottom: 0 !important;
+    padding-bottom: 0 !important;
+    border-bottom: 0 !important;
+}
+
+body.mode-workbench :is(.step, .section).is-collapsed .mode-collapse-btn svg {
+    transform: rotate(-90deg);
+}
+
+/* ---------- 文字排版 ---------- */
+body.mode-workbench :is(.step, .section) p {
+    font-size: 12.5px !important;
+    line-height: 1.6 !important;
+}
+
+body.mode-workbench :is(.step, .section) :is(h3, h4) {
+    font-size: 13px !important;
+    line-height: 1.4 !important;
+}
+
+body.mode-workbench .section-label,
+body.mode-workbench .field-label,
+body.mode-workbench .form-group > label,
+body.mode-workbench .param-info h4 {
+    font-size: 12.5px !important;
+    line-height: 1.4 !important;
+}
+
+body.mode-workbench .config-tip {
+    padding: 10px 12px !important;
+    border-radius: 9px !important;
+    font-size: 12px !important;
+    line-height: 1.55 !important;
+}
+
+body.mode-workbench .config-tip .tip-icon {
+    font-size: 15px !important;
+}
+
+body.mode-workbench .form-row {
+    gap: 12px !important;
+    margin-bottom: 12px !important;
+}
+
+body.mode-workbench .form-group {
+    margin-bottom: 12px !important;
+}
+
+/* ---------- 表单控件 ---------- */
+body.mode-workbench :is(input[type="text"], input[type="number"], input[type="url"], select, textarea) {
+    font-size: 13px !important;
+    border-radius: 9px !important;
+}
+
+body.mode-workbench :is(input[type="text"], input[type="number"], input[type="url"], select) {
+    min-height: 36px !important;
+    padding: 7px 11px !important;
+}
+
+body.mode-workbench textarea {
+    padding: 10px 12px !important;
+    line-height: 1.6 !important;
+}
+
+body.mode-workbench #customPromptTemplate {
+    min-height: 168px !important;
+}
+
+/* ---------- 上传区域 ---------- */
+body.mode-workbench :is(.file-upload, .upload-area, .upload-zone) {
+    padding: 20px 16px !important;
+    border-radius: 12px !important;
+}
+
+body.mode-workbench :is(.file-upload-icon, .upload-icon) {
+    font-size: 28px !important;
+    margin-bottom: 8px !important;
+}
+
+/* ---------- 卡片网格：保持系统原生卡片内部结构，仅收紧尺寸 ---------- */
+body.mode-workbench .tts-engine-grid {
+    display: grid !important;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)) !important;
+    gap: 11px !important;
+    margin-top: 12px !important;
+}
+
+body.mode-workbench .voice-grid {
+    display: grid !important;
+    grid-template-columns: repeat(auto-fit, minmax(158px, 1fr)) !important;
+    gap: 11px !important;
+    margin-top: 12px !important;
+}
+
+body.mode-workbench .model-grid {
+    display: grid !important;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)) !important;
+    gap: 11px !important;
+}
+
+body.mode-workbench .options-grid {
+    display: grid !important;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)) !important;
+    gap: 12px !important;
+    margin-top: 12px !important;
+}
+
+body.mode-workbench .video-type-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+    margin-bottom: 14px !important;
+}
+
+body.mode-workbench .category-choice-grid {
+    gap: 8px !important;
+}
+
+body.mode-workbench .engine-card {
+    padding: 14px 12px !important;
+    border-radius: 12px !important;
+}
+
+body.mode-workbench .engine-logo {
+    font-size: 24px !important;
+    margin-bottom: 6px !important;
+    line-height: 1.1 !important;
+}
+
+body.mode-workbench .engine-name {
+    font-size: 13px !important;
+    margin-bottom: 4px !important;
+    line-height: 1.3 !important;
+    padding-right: 0 !important;
+}
+
+body.mode-workbench .engine-desc {
+    font-size: 11px !important;
+    line-height: 1.45 !important;
+}
+
+body.mode-workbench .engine-status-reason {
+    font-size: 10.5px !important;
+    line-height: 1.4 !important;
+    margin-top: 6px !important;
+}
+
+body.mode-workbench .engine-badge {
+    padding: 2px 6px !important;
+    font-size: 9.5px !important;
+    top: 8px !important;
+    right: 8px !important;
+}
+
+body.mode-workbench .voice-card {
+    padding: 12px 10px !important;
+    border-radius: 10px !important;
+}
+
+body.mode-workbench .voice-card .voice-name,
+body.mode-workbench .voice-card .voice-avatar + div {
+    font-size: 12.5px !important;
+}
+
+body.mode-workbench .voice-card .voice-desc {
+    font-size: 10.5px !important;
+    line-height: 1.4 !important;
+}
+
+body.mode-workbench .model-card {
+    padding: 14px 12px !important;
+    border-radius: 11px !important;
+}
+
+body.mode-workbench .model-card .model-name {
+    font-size: 12.5px !important;
+}
+
+body.mode-workbench .model-card .model-desc {
+    font-size: 10.5px !important;
+    line-height: 1.4 !important;
+}
+
+body.mode-workbench .option-card {
+    padding: 12px 14px !important;
+    gap: 10px !important;
+    border-radius: 11px !important;
+}
+
+body.mode-workbench .video-type-card {
+    padding: 14px 14px !important;
+    border-radius: 12px !important;
+}
+
+/* 卡片选中态：描边加重，避免尺寸跳动 */
+body.mode-workbench :is(.engine-card, .voice-card, .model-card, .option-card, .video-type-card).active,
+body.mode-workbench :is(.engine-card, .voice-card, .model-card, .option-card, .video-type-card).selected {
+    box-shadow: 0 0 0 2px var(--mw-accent-soft), 0 8px 20px -14px rgba(0, 0, 0, .35) !important;
+}
+
+/* ---------- 表格 / 列表收紧 ---------- */
+body.mode-workbench :is(.step, .section) table {
+    font-size: 12px !important;
+}
+
+body.mode-workbench :is(.step, .section) th,
+body.mode-workbench :is(.step, .section) td {
+    padding: 8px 10px !important;
+}
+
+/* ---------- 高级配置弹窗 ----------
+   标题含“高级配置 / 高级设置 / 进阶配置”的超长区块，默认只在页面上留一条入口，
+   点击后在弹窗中承载全部内容；DOM 不复制、不删除，表单 ID 与事件保持原样。 */
+body.mode-workbench .mw-modal-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: grid;
+    place-items: center;
+    padding: 22px;
+}
+
+body.mode-workbench .mw-modal-layer[hidden] {
+    display: none !important;
+}
+
+body.mode-workbench .mw-modal-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(15, 23, 42, .52);
+    -webkit-backdrop-filter: blur(3px);
+    backdrop-filter: blur(3px);
+    opacity: 0;
+    transition: opacity .18s ease;
+}
+
+body.mode-workbench .mw-modal-layer.is-open .mw-modal-backdrop {
+    opacity: 1;
+}
+
+body.mode-workbench .mw-modal-shell {
+    position: relative;
+    width: min(960px, 100%);
+    max-height: calc(100vh - 44px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: 16px;
+    border: 1px solid var(--mw-line);
+    background: var(--gx-glass-bg-strong, #fff);
+    box-shadow: 0 30px 90px -28px rgba(0, 0, 0, .5);
+    transform: translateY(10px) scale(.994);
+    opacity: 0;
+    transition: transform .18s ease, opacity .18s ease;
+}
+
+body.mode-workbench .mw-modal-layer.is-open .mw-modal-shell {
+    transform: none;
+    opacity: 1;
+}
+
+/* 弹窗内不再套一层卡片外壳 */
+body.mode-workbench .mw-modal-shell > :is(.step, .section) {
+    margin: 0 !important;
+    padding: 20px 22px 24px !important;
+    border: 0 !important;
+    border-radius: 16px !important;
+    background: transparent !important;
+    box-shadow: none !important;
+}
+
+/* 弹窗打开时，被移动的区块即使是分步页面也要显示 */
+body.mode-workbench.mw-wizard .mw-modal-shell .mw-page {
+    display: block !important;
+}
+
+/* 标题栏吸顶，关闭按钮始终可达 */
+body.mode-workbench .mw-modal-shell > :is(.step, .section) > :is(.step-title, .section-title) {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    margin: -20px -22px 14px !important;
+    padding: 15px 22px !important;
+    background: var(--gx-glass-bg-strong, #fff) !important;
+    border-bottom: 1px solid var(--mw-line) !important;
+}
+
+/* 入口条：未打开时只保留标题行 */
+body.mode-workbench :is(.step, .section).mw-modalized:not(.is-modal-open) {
+    padding: 13px 18px !important;
+}
+
+body.mode-workbench :is(.step, .section).mw-modalized:not(.is-modal-open) > :not(.step-title):not(.section-title) {
+    display: none !important;
+}
+
+body.mode-workbench :is(.step, .section).mw-modalized:not(.is-modal-open) > :is(.step-title, .section-title) {
+    margin: 0 !important;
+    padding: 0 !important;
+    border-bottom: 0 !important;
+    cursor: pointer;
+}
+
+/* 打开 / 关闭按钮 */
+body.mode-workbench .mw-modal-open,
+body.mode-workbench .mw-modal-close {
+    flex: 0 0 auto;
+    height: 27px;
+    margin-left: 8px;
+    padding: 0 10px;
+    border: 1px solid var(--mw-line);
+    border-radius: 7px;
+    background: transparent;
+    color: var(--gx-text-dim);
+    -webkit-text-fill-color: currentColor;
+    font-family: inherit;
+    font-size: 11.5px;
+    line-height: 1;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: color .16s ease, background-color .16s ease, border-color .16s ease;
+}
+
+body.mode-workbench .mw-modal-open {
+    margin-left: auto;
+}
+
+body.mode-workbench .mw-modal-close {
+    width: 27px;
+    margin-left: 0;
+    padding: 0;
+    font-size: 15px;
+}
+
+body.mode-workbench .mw-modal-open:hover,
+body.mode-workbench .mw-modal-close:hover {
+    color: var(--gx-text);
+    border-color: rgba(255, 59, 92, .45);
+    background: var(--mw-accent-soft);
+}
+
+/* 入口条只显示“打开配置”，弹窗里只显示“×” */
+body.mode-workbench :is(.step, .section).mw-modalized:not(.is-modal-open) .mw-modal-close {
+    display: none !important;
+}
+
+body.mode-workbench :is(.step, .section).mw-modalized.is-modal-open .mw-modal-open {
+    display: none !important;
+}
+
+body.mode-workbench.mw-modal-on {
+    overflow: hidden;
+}
+
+/* 弹窗内的高级配置子块适当收紧 */
+body.mode-workbench .mw-modal-shell .tech-section {
+    margin-bottom: 16px !important;
+    padding: 20px !important;
+    border-radius: 14px !important;
+}
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 1280px) {
+    body.gx-legacy.mode-workbench {
+        --mw-rail-w: 228px;
+    }
+}
+
+@media (max-width: 1080px) {
+    body.gx-legacy.mode-workbench {
+        --mw-rail-w: 208px;
+        padding: 70px 16px 32px !important;
+    }
+}
+
+/* 窄屏：导航转为顶部横向步骤条，分步模式依旧保留 */
+@media (max-width: 960px) {
+    body.mode-workbench .layout-two-cols {
+        display: block !important;
+    }
+
+    body.mode-workbench .mode-rail {
+        position: static;
+        max-height: none;
+        margin-bottom: 14px;
+        padding: 9px;
+    }
+
+    body.mode-workbench .mode-rail-head {
+        padding-bottom: 7px;
+        margin-bottom: 7px;
+    }
+
+    body.mode-workbench .mode-rail-list {
+        flex-direction: row;
+        overflow-x: auto;
+        overflow-y: hidden;
+        padding-bottom: 3px;
+    }
+
+    body.mode-workbench .mode-rail-item {
+        width: auto;
+        flex: 0 0 auto;
+        padding: 6px 10px;
+        white-space: nowrap;
+    }
+
+    body.mode-workbench .mode-rail-item.is-active::before {
+        left: 8px;
+        right: 8px;
+        top: auto;
+        bottom: 0;
+        width: auto;
+        height: 2px;
+    }
+
+    body.mode-workbench .mode-rail-foot {
+        display: none;
+    }
+}
+
+@media (max-width: 768px) {
+    body.gx-legacy.mode-workbench {
+        padding: 66px 10px 26px !important;
+    }
+
+    body.mode-workbench .page-banner {
+        padding: 11px 14px !important;
+    }
+
+    body.mode-workbench .page-banner h1 {
+        font-size: 16px !important;
+    }
+
+    body.mode-workbench .page-banner p {
+        display: none !important;
+    }
+
+    body.mode-workbench .container {
+        padding: 12px !important;
+    }
+
+    body.mode-workbench .mw-modal-layer {
+        padding: 10px;
+    }
+
+    body.mode-workbench .mw-modal-shell {
+        max-height: calc(100vh - 20px);
+    }
+
+    body.mode-workbench .mw-modal-shell > :is(.step, .section) {
+        padding: 16px !important;
+    }
+
+    body.mode-workbench .mw-modal-shell > :is(.step, .section) > :is(.step-title, .section-title) {
+        margin: -16px -16px 12px !important;
+        padding: 13px 16px !important;
+    }
+
+    body.mode-workbench :is(.step, .section) {
+        padding: 13px 14px !important;
+    }
+
+    body.mode-workbench :is(.step-title, .section-title) {
+        font-size: 14px !important;
+    }
+
+    body.mode-workbench :is(.tts-engine-grid, .voice-grid, .model-grid, .options-grid, .video-type-grid) {
+        grid-template-columns: minmax(0, 1fr) !important;
+    }
+}
+
+/* ---------- 减少动态效果偏好 ---------- */
+@media (prefers-reduced-motion: reduce) {
+    body.mode-workbench .mode-rail-item,
+    body.mode-workbench .mode-collapse-btn,
+    body.mode-workbench .mode-rail-nav,
+    body.mode-workbench .mode-rail-toggle {
+        transition: none !important;
+    }
+}

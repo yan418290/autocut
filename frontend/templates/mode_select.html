@@ -1,0 +1,419 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>选择剪辑模式 · 黑虎AI智剪</title>
+
+    <!-- 主题同步：尽早恢复外观，避免闪烁 -->
+    <script src="{{ url_for('static', filename='js/theme-sync.js') }}"></script>
+
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='brand/logo.png') }}">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/glass-ui.css') }}?v=4.1.13">
+
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            min-height: 100dvh;
+            display: flex;
+            flex-direction: column;
+            overflow-x: hidden;
+        }
+
+        .ms-shell {
+            flex: 1;
+            width: 100%;
+            max-width: 1120px;
+            margin: 0 auto;
+            padding: calc(var(--gx-app-nav-h) + 44px) 22px 40px;
+            display: flex;
+            flex-direction: column;
+            gap: 30px;
+        }
+
+        /* ---------- 页头 ---------- */
+        .ms-head {
+            display: flex;
+            align-items: flex-end;
+            justify-content: space-between;
+            gap: 20px;
+            flex-wrap: wrap;
+        }
+
+        .ms-head-left { display: flex; flex-direction: column; gap: 12px; }
+
+        .ms-kicker {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            width: fit-content;
+            padding: 6px 14px;
+            border-radius: 999px;
+            font-size: 10.5px;
+            letter-spacing: 2.2px;
+            text-transform: uppercase;
+            font-weight: 700;
+            color: var(--gx-text-soft);
+            background: rgba(255, 255, 255, .06);
+            border: 1px solid var(--gx-glass-border);
+            backdrop-filter: blur(10px);
+        }
+        .ms-kicker .pulse {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--gx-accent);
+            box-shadow: 0 0 0 4px rgba(255, 59, 92, .18);
+            animation: ms-pulse 2s ease-in-out infinite;
+        }
+        @keyframes ms-pulse {
+            0%, 100% { box-shadow: 0 0 0 3px rgba(255, 59, 92, .18); }
+            50% { box-shadow: 0 0 0 7px rgba(255, 59, 92, .02); }
+        }
+
+        .ms-title {
+            font-size: clamp(28px, 4vw, 42px);
+            line-height: 1.1;
+            font-weight: 900;
+            letter-spacing: -1px;
+            color: var(--gx-text);
+        }
+        .ms-title em {
+            font-style: normal;
+            background: linear-gradient(115deg, #ff3b5c 0%, #ff7a45 55%, #ffd166 100%);
+            -webkit-background-clip: text;
+            background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .ms-sub {
+            max-width: 560px;
+            font-size: 13px;
+            line-height: 1.8;
+            color: var(--gx-text-dim);
+        }
+
+        .ms-back {
+            display: inline-flex;
+            align-items: center;
+            gap: 9px;
+            padding: 9px 16px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--gx-text-soft);
+            text-decoration: none;
+            background: var(--gx-glass-bg);
+            border: 1px solid var(--gx-glass-border-soft);
+            backdrop-filter: blur(14px);
+            transition: transform .25s cubic-bezier(.22, 1, .36, 1), border-color .25s ease, color .25s ease, background .25s ease;
+        }
+        .ms-back:hover {
+            transform: translateX(-3px);
+            color: var(--gx-text);
+            border-color: rgba(255, 59, 92, .4);
+            background: rgba(255, 59, 92, .1);
+        }
+
+        /* ---------- 模式卡片 ---------- */
+        .ms-modes {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 18px;
+        }
+
+        .ms-card {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            padding: 26px 24px 22px;
+            border-radius: 24px;
+            text-decoration: none;
+            color: var(--gx-text);
+            background: var(--gx-glass-bg);
+            border: 1px solid var(--gx-glass-border);
+            backdrop-filter: var(--gx-glass-blur);
+            -webkit-backdrop-filter: var(--gx-glass-blur);
+            box-shadow: var(--gx-shadow), var(--gx-inset-line);
+            overflow: hidden;
+            cursor: pointer;
+            transition: transform .4s cubic-bezier(.22, 1, .36, 1), border-color .4s ease, box-shadow .4s ease;
+            isolation: isolate;
+        }
+
+        .ms-card::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            border-radius: inherit;
+            background: radial-gradient(520px circle at var(--gx-mx, 50%) var(--gx-my, 0%), rgba(255, 255, 255, .14), transparent 42%);
+            opacity: 0;
+            transition: opacity .35s ease;
+            pointer-events: none;
+            z-index: 0;
+        }
+
+        .ms-card:hover { transform: translateY(-6px); border-color: rgba(255, 59, 92, .45); }
+        .ms-card:hover::after { opacity: 1; }
+        .ms-card:nth-child(2):hover { border-color: rgba(139, 92, 246, .5); }
+        .ms-card:nth-child(3):hover { border-color: rgba(56, 189, 248, .5); }
+
+        .ms-card:nth-child(1):hover { box-shadow: 0 34px 70px -28px rgba(255, 59, 92, .55), var(--gx-inset-line); }
+        .ms-card:nth-child(2):hover { box-shadow: 0 34px 70px -28px rgba(139, 92, 246, .55), var(--gx-inset-line); }
+        .ms-card:nth-child(3):hover { box-shadow: 0 34px 70px -28px rgba(56, 189, 248, .5), var(--gx-inset-line); }
+
+        .ms-card:focus-visible {
+            outline: 2px solid var(--gx-accent);
+            outline-offset: 3px;
+        }
+
+        .ms-card > * { position: relative; z-index: 1; }
+
+        .ms-card-top { display: flex; align-items: center; justify-content: space-between; }
+
+        .ms-icon {
+            width: 46px;
+            height: 46px;
+            display: grid;
+            place-items: center;
+            border-radius: 14px;
+            font-size: 18px;
+            color: #fff;
+            background: linear-gradient(135deg, #ff3b5c, #ff7a45);
+            box-shadow: 0 12px 26px -10px rgba(255, 59, 92, .8), var(--gx-inset-line);
+            transition: transform .4s cubic-bezier(.22, 1, .36, 1);
+        }
+        .ms-card:nth-child(2) .ms-icon { background: linear-gradient(135deg, #8b5cf6, #6366f1); box-shadow: 0 12px 26px -10px rgba(139, 92, 246, .8), var(--gx-inset-line); }
+        .ms-card:nth-child(3) .ms-icon { background: linear-gradient(135deg, #38bdf8, #0ea5e9); box-shadow: 0 12px 26px -10px rgba(56, 189, 248, .8), var(--gx-inset-line); }
+        .ms-card:hover .ms-icon { transform: scale(1.08) rotate(-5deg); }
+
+        .ms-tag {
+            font-size: 9.5px;
+            letter-spacing: 1.4px;
+            text-transform: uppercase;
+            font-weight: 700;
+            padding: 4px 9px;
+            border-radius: 999px;
+            color: var(--gx-text-dim);
+            border: 1px solid var(--gx-glass-border-soft);
+            background: rgba(255, 255, 255, .04);
+        }
+
+        .ms-card h2 { font-size: 19px; font-weight: 800; letter-spacing: .2px; }
+        .ms-card p { font-size: 12.5px; line-height: 1.7; color: var(--gx-text-dim); }
+
+        .ms-list { list-style: none; display: flex; flex-direction: column; gap: 7px; margin-top: 2px; }
+        .ms-list li {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 12px;
+            color: var(--gx-text-soft);
+        }
+        .ms-list li i {
+            font-size: 9px;
+            color: var(--gx-accent);
+            width: 15px;
+            height: 15px;
+            display: grid;
+            place-items: center;
+            border-radius: 50%;
+            background: rgba(255, 59, 92, .12);
+            border: 1px solid rgba(255, 59, 92, .22);
+            flex: none;
+        }
+        .ms-card:nth-child(2) .ms-list li i { color: #a78bfa; background: rgba(139, 92, 246, .12); border-color: rgba(139, 92, 246, .26); }
+        .ms-card:nth-child(3) .ms-list li i { color: #38bdf8; background: rgba(56, 189, 248, .12); border-color: rgba(56, 189, 248, .26); }
+
+        .ms-cta {
+            display: inline-flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-top: auto;
+            padding-top: 14px;
+            border-top: 1px solid var(--gx-glass-border-soft);
+            font-size: 12.5px;
+            font-weight: 700;
+            letter-spacing: .3px;
+            color: var(--gx-text);
+        }
+        .ms-cta i { transition: transform .35s cubic-bezier(.22, 1, .36, 1); }
+        .ms-card:hover .ms-cta i { transform: translateX(5px); }
+
+        .ms-hint {
+            text-align: center;
+            font-size: 11px;
+            color: var(--gx-text-dim);
+            letter-spacing: .4px;
+        }
+        .ms-hint kbd {
+            display: inline-block;
+            min-width: 18px;
+            padding: 1px 5px;
+            margin: 0 2px;
+            font-family: inherit;
+            font-size: 10px;
+            font-weight: 700;
+            border-radius: 5px;
+            color: var(--gx-text-soft);
+            background: rgba(255, 255, 255, .08);
+            border: 1px solid var(--gx-glass-border-soft);
+        }
+
+        .ms-footer {
+            width: 100%;
+            padding: 16px 22px 22px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+            font-size: 11px;
+            color: var(--gx-text-dim);
+            border-top: 1px solid var(--gx-glass-border-soft);
+        }
+        .ms-footer .dot { color: var(--gx-emerald); }
+
+        @media (max-width: 900px) {
+            .ms-modes { grid-template-columns: 1fr; }
+            .ms-shell { gap: 22px; padding-top: calc(var(--gx-app-nav-h) + 32px); }
+            .ms-card { padding: 22px 20px 18px; }
+            .ms-head { align-items: flex-start; }
+        }
+        @media (max-width: 560px) {
+            .gx-navlinks { display: none; }
+        }
+    </style>
+</head>
+<body>
+    <!-- 顶部玻璃导航 -->
+    <nav id="gx-nav">
+        <a class="gx-brand" href="/" title="黑虎AI智剪">
+            <img src="{{ url_for('static', filename='brand/logo-nav.png') }}" alt="黑虎AI智剪">
+            <div>
+                <div class="gx-brand-name">黑虎AI智剪</div>
+                <div class="gx-brand-sub">AI AutoCut</div>
+            </div>
+        </a>
+
+        <div class="gx-navlinks">
+            <a class="gx-link" href="/commentary"><i class="fa fa-magic"></i><span>原创解说</span></a>
+            <a class="gx-link" href="/remix"><i class="fa fa-scissors"></i><span>混剪</span></a>
+            <a class="gx-link" href="/voiceover"><i class="fa fa-microphone"></i><span>配音</span></a>
+            <a class="gx-link" href="/editor"><i class="fa fa-film"></i><span>编辑器</span></a>
+        </div>
+
+        <div class="gx-actions">
+            <a class="gx-quick" href="/projects"><i class="fa fa-folder"></i><span>项目</span></a>
+            <a class="gx-quick primary" href="/mode_select"><i class="fa fa-th-large"></i><span>模式选择</span></a>
+            <button id="gx-theme-toggle" class="gx-theme-toggle" aria-label="切换主题">
+                <span class="gx-knob"><i class="fa fa-moon-o"></i></span>
+            </button>
+        </div>
+    </nav>
+
+    <main class="ms-shell">
+        <!-- 页头 -->
+        <header class="ms-head">
+            <div class="ms-head-left">
+                <span class="ms-kicker"><span class="pulse"></span>Select Mode · 创作模式</span>
+                <h1 class="ms-title">选择你的 <em>剪辑模式</em></h1>
+                <p class="ms-sub">三种 AI 创作路径，覆盖从原创解说到批量混剪再到智能配音的完整流程。选择一种模式即可进入对应工作台。</p>
+            </div>
+            <a class="ms-back" href="/"><i class="fa fa-arrow-left"></i>返回首页</a>
+        </header>
+
+        <!-- 三种模式 -->
+        <section class="ms-modes">
+            <!-- 原创解说剪辑 -->
+            <article class="ms-card mode-card gx-reveal" role="button" tabindex="0"
+                     data-mode="commentary" onclick="selectMode('commentary')"
+                     onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectMode('commentary');}">
+                <div class="ms-card-top">
+                    <span class="ms-icon"><i class="fa fa-magic"></i></span>
+                    <span class="ms-tag">Core</span>
+                </div>
+                <h2>原创解说剪辑</h2>
+                <p>AI 自动剪辑 + 智能配音配乐，一键生成专业解说视频。</p>
+                <ul class="ms-list">
+                    <li><i class="fa fa-check"></i>AI 自动剪辑</li>
+                    <li><i class="fa fa-check"></i>智能配音配乐</li>
+                    <li><i class="fa fa-check"></i>文稿自动生成</li>
+                </ul>
+                <span class="ms-cta">开始创作 <i class="fa fa-arrow-right"></i></span>
+            </article>
+
+            <!-- 混剪模式 -->
+            <article class="ms-card mode-card gx-reveal" role="button" tabindex="0"
+                     data-mode="remix" onclick="selectMode('remix')"
+                     onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectMode('remix');}">
+                <div class="ms-card-top">
+                    <span class="ms-icon"><i class="fa fa-scissors"></i></span>
+                    <span class="ms-tag">Batch</span>
+                </div>
+                <h2>混剪模式</h2>
+                <p>批量处理多个视频，智能识别精彩片段，多种风格混剪。</p>
+                <ul class="ms-list">
+                    <li><i class="fa fa-check"></i>批量处理</li>
+                    <li><i class="fa fa-check"></i>智能识别</li>
+                    <li><i class="fa fa-check"></i>多种风格</li>
+                </ul>
+                <span class="ms-cta">开始混剪 <i class="fa fa-arrow-right"></i></span>
+            </article>
+
+            <!-- AI配音 -->
+            <article class="ms-card mode-card gx-reveal" role="button" tabindex="0"
+                     data-mode="voiceover" onclick="selectMode('voiceover')"
+                     onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectMode('voiceover');}">
+                <div class="ms-card-top">
+                    <span class="ms-icon"><i class="fa fa-microphone"></i></span>
+                    <span class="ms-tag">Voice</span>
+                </div>
+                <h2>AI 配音</h2>
+                <p>多种 AI 音色，文字转语音生成，语速语调自由调整。</p>
+                <ul class="ms-list">
+                    <li><i class="fa fa-check"></i>多种 AI 音色</li>
+                    <li><i class="fa fa-check"></i>文字转语音生成</li>
+                    <li><i class="fa fa-check"></i>语速语调调整</li>
+                </ul>
+                <span class="ms-cta">开始配音 <i class="fa fa-arrow-right"></i></span>
+            </article>
+        </section>
+
+        <p class="ms-hint">按 <kbd>1</kbd> 解说剪辑 · <kbd>2</kbd> 混剪模式 · <kbd>3</kbd> AI 配音 · <kbd>Alt</kbd>+<kbd>T</kbd> 切换主题</p>
+    </main>
+
+    <footer class="ms-footer">
+        <span><span class="dot">●</span> 本地推理 · 数据不出设备</span>
+        <span>黑虎AI智剪 v{{ app_version }} · © 2026</span>
+    </footer>
+
+    <script src="{{ url_for('static', filename='js/glass-ui.js') }}?v=4.1.1" defer></script>
+    <script>
+        // 保留原有模式跳转映射
+        function selectMode(mode) {
+            const pages = {
+                'commentary': '/commentary',
+                'remix': '/remix',
+                'voiceover': '/voiceover'
+            };
+            if (pages[mode]) {
+                window.location.href = pages[mode];
+            }
+        }
+
+        // 键盘快捷入口
+        document.addEventListener('keydown', function (event) {
+            if (event.altKey || event.ctrlKey || event.metaKey) return;
+            var tag = (event.target.tagName || '').toLowerCase();
+            if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+            if (event.key === '1') window.location.href = '/commentary';
+            if (event.key === '2') window.location.href = '/remix';
+            if (event.key === '3') window.location.href = '/voiceover';
+        });
+    </script>
+</body>
+</html>

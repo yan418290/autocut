@@ -1,0 +1,121 @@
+# Runtime data and logs
+logs/*
+!logs/.gitkeep
+output/*
+!output/.gitkeep
+outputs/*
+!outputs/.gitkeep
+uploads/*
+!uploads/.gitkeep
+storage/*
+!storage/.gitkeep
+temp/*
+!temp/.gitkeep
+database/*
+!database/.gitkeep
+
+# 宣传片/视频制作的临时工程：含 node_modules、渲染出的 mp4/wav 和界面截图，
+# 属于本机媒体产物，绝不进入提交或发布包。
+.film/
+
+# 下载残片（*.pt 的规则匹配不到 .part，这些分片同样是本机缓存产物）
+*.part
+*.part-*
+.*.part
+
+# Node 依赖（构建脚本可能引入，不入库）
+node_modules/
+
+# Local secrets and user configuration
+config/ai_config.json
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite3
+*.db
+*.db-*
+credentials*.json
+censor_words.json
+# 本机激活后的许可证文件与授权状态，绝不进入提交或发布包
+license_code/
+
+# Private Anna partnership files: never publish these to the open-source repository.
+app.json
+manifest.json
+bundle/
+executas/
+.anna/
+jjyb_wsl/
+*.vhdx
+*.vhdx.lock
+.github/workflows/build-executa-linux.yml
+
+# Python caches and test output
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# Virtual environments and build output
+.venv/
+venv/
+env/
+.venv-macos/
+build/
+dist/
+release/
+installer/dist-macos/
+installer/build-macos/
+*.egg-info/
+
+# Local runtime binaries (FFmpeg/FFprobe)
+bin/
+
+# Local models and large binary resources
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.t7
+*.bin
+*.onnx
+*.gguf
+models/
+resource/
+backend/assets/fonts/
+backend/assets/audio/*.mp3
+backend/assets/audio/*.MP3
+backend/assets/audio/*.m4a
+backend/assets/audio/*.M4A
+executas/**/dist/
+executas/**/build/
+executas/**/__pycache__/
+
+# Editors, automation state, and operating-system files
+.vscode/
+.idea/
+.cursor/
+.writerHelper/
+.playwright-cli/
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+*.bak
+*.orig
+*.swp
+_sync_git.py
+_[a-z]*.py
+_push_result.txt
+_rn.md
+_release_notes_tmp.md
+
+# 私有构建/桥接文件（Anna 相关，不开源）
+backend/engine/anna_host_llm.py
+scripts/wsl_linux_build.sh

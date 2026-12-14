@@ -1,0 +1,289 @@
+name: build-installers
+
+# 云端构建 Windows 安装程序与 macOS 安装镜像，并汇总成一个 Draft Release。
+# 触发方式：
+#   1) 推送 tag（如 v3.4.11），tag 必须与 backend/__init__.py 的 __version__ 一致；
+#   2) 在 Actions 页面手动运行（workflow_dispatch），可选是否创建 Draft Release。
+# 说明：PyInstaller 既无法跨平台也无法跨架构编译，因此 macOS 需要两种 runner 分别
+# 出包：arm64 用 macos-14（Apple Silicon），Intel 用 macos-15-intel（GitHub 在
+# macos-13 下线后新增的官方 x86_64 标签）。macOS 分钟按 10 倍计费，私有仓库会产生
+# 两份 macOS 费用。
+
+on:
+  workflow_dispatch:
+    inputs:
+      draft_release:
+        description: '构建成功后创建 Draft Release（附安装包与 SHA-256）'
+        type: boolean
+        default: true
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-installers-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    name: 解析版本号
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 校验版本来源
+        id: ver
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(python3 installer/sync_version.py --check)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${version}" >> "$GITHUB_OUTPUT"
+          if [ "${EVENT_NAME}" = "push" ]; then
+            if [ "${REF_NAME#v}" != "${version}" ]; then
+              echo "标签 ${REF_NAME} 与 backend/__init__.py 的 ${version} 不一致，拒绝发布" >&2
+              exit 1
+            fi
+          fi
+          echo "构建版本：${version}"
+
+  windows:
+    name: Windows 安装程序
+    needs: meta
+    runs-on: windows-latest
+    env:
+      YOLO_AUTOINSTALL: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: 安装 Python 依赖
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pyinstaller
+          python -m pip check
+          if ($LASTEXITCODE -ne 0) { Write-Host 'pip check 有告警，继续构建' }
+      - name: 准备随包 FFmpeg（bin/ 被 .gitignore 排除，需在 CI 内下载）
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path bin | Out-Null
+          $zip = Join-Path $env:RUNNER_TEMP 'ffmpeg-win.zip'
+          $extract = Join-Path $env:RUNNER_TEMP 'ffmpeg-win'
+          $urls = @(
+            'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip',
+            'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip'
+          )
+          $ok = $false
+          foreach ($url in $urls) {
+            try {
+              Invoke-WebRequest -Uri $url -OutFile $zip -TimeoutSec 900
+              if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
+              Expand-Archive -Path $zip -DestinationPath $extract
+              $ok = $true
+              break
+            } catch {
+              Write-Host "下载失败，尝试下一个源：$url -> $($_.Exception.Message)"
+            }
+          }
+          if (-not $ok) { throw '无法获取 Windows 静态 FFmpeg' }
+          foreach ($tool in 'ffmpeg', 'ffprobe') {
+            $src = Get-ChildItem -Path $extract -Recurse -Filter "$tool.exe" | Select-Object -First 1
+            if (-not $src) { throw "下载的压缩包中缺少 $tool.exe" }
+            Copy-Item $src.FullName (Join-Path 'bin' "$tool.exe") -Force
+          }
+          & '.\bin\ffmpeg.exe' -version | Select-Object -First 1
+          & '.\bin\ffprobe.exe' -version | Select-Object -First 1
+      - name: 准备随包 YOLO 模型（*.pt 被 .gitignore 排除）
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'yolov8n.pt')) {
+            Invoke-WebRequest -Uri 'https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8n.pt' `
+              -OutFile 'yolov8n.pt' -TimeoutSec 600
+          }
+          if ((Get-Item 'yolov8n.pt').Length -lt 1MB) { throw 'yolov8n.pt 下载结果异常' }
+      - name: 打包前置依赖自检
+        shell: pwsh
+        run: |
+          # 全新 CI 环境缺少的模块，PyInstaller 分析时同样会静默漏包，因此除
+          # 调用方已 try/except 兜底的可选项（dotenv）外，任何缺失都直接失败。
+          python scripts/check_packaging_deps.py --binary-dir bin --allow-missing dotenv
+          if ($LASTEXITCODE -ne 0) { throw '打包依赖自检未通过：需把缺失模块补进 requirements.txt' }
+          # heihu.spec 对 torch/ultralytics/ctranslate2 等是 try/except 兜底，
+          # 缺了不报错只会静默不打进包，所以这里单独硬校验。
+          python -c "import torch, torchvision, torchaudio, ultralytics, faster_whisper, ctranslate2, numpy, cv2; print('torch', torch.__version__, 'numpy', numpy.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw '深度学习依赖缺失：装完也不能用智能分镜/YOLO/Whisper' }
+      - name: 构建程序与安装程序
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (python installer/sync_version.py) -join ''
+          if (-not $version) { throw '版本号解析失败' }
+          Write-Host "安装包版本：$version"
+          python -m PyInstaller --noconfirm --clean --distpath installer/dist --workpath installer/build installer/heihu.spec
+          if ($LASTEXITCODE -ne 0) { throw 'PyInstaller 构建失败' }
+          choco install innosetup --no-progress -y | Out-Null
+          $iscc = @(
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            'C:\Program Files\Inno Setup 6\ISCC.exe'
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { throw '未找到 ISCC.exe' }
+          & $iscc "/DMyAppVersion=$version" installer/windows/heihu.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup 编译失败' }
+      - name: 安装包内容自检
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = 'installer\dist\黑虎AI智剪'
+          $internal = Join-Path $root '_internal'
+          if (-not (Test-Path (Join-Path $root '黑虎AI智剪.exe'))) { throw '主程序未生成' }
+          foreach ($item in 'frontend\app.py', 'frontend\templates', 'frontend\static', `
+                            'backend\assets', 'config\config.yaml', 'bin\ffmpeg.exe', `
+                            'bin\ffprobe.exe', 'yolov8n.pt') {
+            if (-not (Test-Path (Join-Path $internal $item))) { throw "缺少随包资源：_internal\$item" }
+          }
+          $forbidden = 'ai_config.json', '.env', 'private_key.pem', 'id_rsa', 'license_code'
+          $hits = @(Get-ChildItem $root -Recurse -File -Force | Where-Object { $forbidden -contains $_.Name })
+          if ($hits.Count -gt 0) {
+            throw ("安装包内含本机配置或敏感文件：`n" + (($hits | ForEach-Object FullName) -join "`n"))
+          }
+          $count = @(Get-ChildItem $root -Recurse -File).Count
+          Write-Host "随包文件数：$count"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: installer/release/windows/*.exe
+          if-no-files-found: error
+
+  macos:
+    name: macOS 安装镜像（${{ matrix.arch }}）
+    needs: meta
+    # PyInstaller 不能跨架构编译，Apple Silicon 与 Intel 必须各用一种 runner：
+    # arm64 → macos-14（M1），x86_64 → macos-15-intel。
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-14
+            python: '3.12'
+          - arch: x86_64
+            runner: macos-15-intel
+            python: '3.12'
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: 构建 .app 与 .dmg
+        shell: bash
+        run: bash installer/macos/build_macos.sh
+      - name: 挂载镜像复核可执行文件架构
+        shell: bash
+        run: |
+          set -euo pipefail
+          dmg="$(find installer/release/macos -maxdepth 1 -name "*-${TARGET_ARCH}.dmg" -print -quit)"
+          if [ -z "${dmg}" ]; then echo "未找到 ${TARGET_ARCH} 镜像文件" >&2; exit 1; fi
+          mount="$(hdiutil attach -nobrowse -readonly "${dmg}" | awk -F'\t' '$3 ~ /^\/Volumes\//{print $3; exit}')"
+          if [ -z "${mount}" ]; then echo "无法挂载 ${dmg}" >&2; exit 1; fi
+          archs="$(lipo -archs "${mount}/黑虎AI智剪.app/Contents/MacOS/黑虎AI智剪")"
+          echo "${dmg} -> ${archs}"
+          if ! printf '%s\n' "${archs}" | tr ' ' '\n' | grep -qx "${TARGET_ARCH}"; then
+            hdiutil detach "${mount}" >/dev/null 2>&1 || true
+            echo "镜像内可执行文件架构 [${archs}] 与目标 ${TARGET_ARCH} 不符" >&2
+            exit 1
+          fi
+          hdiutil detach "${mount}" >/dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-installer-${{ matrix.arch }}
+          path: installer/release/macos/*-${{ matrix.arch }}.dmg
+          if-no-files-found: error
+
+  release:
+    name: 创建 Draft Release
+    needs: [meta, windows, macos]
+    if: ${{ github.event_name == 'push' || inputs.draft_release }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      VERSION: ${{ needs.meta.outputs.version }}
+      TAG: ${{ needs.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: 生成校验值与发布说明
+        run: |
+          set -euo pipefail
+          cd artifacts
+          # 三种安装包缺一不可，否则说明某个平台的 job 静默没产出。
+          exe_n=$(find . -maxdepth 1 -name '*.exe' | wc -l)
+          arm_n=$(find . -maxdepth 1 -name '*-arm64.dmg' | wc -l)
+          intel_n=$(find . -maxdepth 1 -name '*-x86_64.dmg' | wc -l)
+          if [ "${exe_n}" -ne 1 ] || [ "${arm_n}" -ne 1 ] || [ "${intel_n}" -ne 1 ]; then
+            echo "安装包附件不完整：exe=${exe_n} arm64=${arm_n} x86_64=${intel_n}（期望各 1）" >&2
+            exit 1
+          fi
+          sha256sum -- *.exe *.dmg > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          cd ..
+          # 用引号 heredoc + 占位符：正文里有反引号、%LOCALAPPDATA% 和中文引号，
+          # 未加引号的 heredoc 会把反引号当命令替换执行，静默吃掉那段文字。
+          cat > release-notes.tmpl <<'NOTES_EOF'
+          ## 黑虎AI智剪 {{VERSION}}
+
+          安装包由 GitHub Actions 在干净检出上构建（Windows: python 3.13 + PyInstaller + Inno Setup；macOS: python 3.12 + PyInstaller + hdiutil，arm64 用 macos-14、x86_64 用 macos-15-intel 各自独立构建）。
+
+          | 平台 | 文件 | 说明 |
+          | --- | --- | --- |
+          | Windows 10/11 x64 | 黑虎AI智剪-Setup-{{VERSION}}.exe | 覆盖安装沿用原目录，只重写有变化的程序文件 |
+          | macOS Apple Silicon（M1/M2…） | 黑虎AI智剪-{{VERSION}}-arm64.dmg | 只能装在 arm64 的 Mac 上；无开发者证书，首次打开需右键“打开” |
+          | macOS Intel | 黑虎AI智剪-{{VERSION}}-x86_64.dmg | 只能装在 Intel 的 Mac 上；PyPI 已停止为 Intel macOS 发布新轮子，torch 锁 2.2.2、numpy 锁 1.x，opencv 等会自动降级，因此依赖版本与 arm64 包不一致（构建日志有逐项版本清单） |
+
+          两个 macOS 镜像的构建机与产物架构都在流水线里用 lipo 校验过；`LSMinimumSystemVersion` 由 spec 声明为 11.0，尚未在真机逐版本验证。
+
+          SHA-256 见随包附件 SHA256SUMS.txt。
+
+          用户数据目录（升级与卸载均不删除）：
+          - Windows：%LOCALAPPDATA%\JJYB_AI_SmartCut
+          - macOS：~/Library/Application Support/JJYB_AI_SmartCut
+
+          ### 本次验收范围（务必区分）
+          - 回归检查：自动化流水线完成依赖自检、随包资源完整性检查与“包内无本机配置/敏感文件”检查。
+          - 合成样片：Windows 侧的安装→启动→接口 200→覆盖重装→卸载保留数据已在开发机实测通过。
+          - 真实整集验收：**不在本流水线范围内**，需人工用真实原片完成，确认人：待填写。
+          - 以上结论仅适用于本次构建对应的提交与平台，不外推到其他客户端或环境。
+          NOTES_EOF
+          sed 's|{{VERSION}}|'"${VERSION}"'|g' release-notes.tmpl > release-notes.md
+          if grep -qF '{{VERSION}}' release-notes.md; then echo "发布说明占位符未替换" >&2; exit 1; fi
+          cat release-notes.md
+      - name: 创建草稿发布并上传附件
+        run: |
+          set -euo pipefail
+          if ! gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release create "${TAG}" \
+              --draft \
+              --target "${GITHUB_SHA}" \
+              --title "黑虎AI智剪 ${VERSION}" \
+              --notes-file release-notes.md
+          else
+            gh release edit "${TAG}" --draft=true --title "黑虎AI智剪 ${VERSION}" --notes-file release-notes.md
+          fi
+          gh release upload "${TAG}" artifacts/* --clobber
+          gh release view "${TAG}"
