@@ -5,9 +5,10 @@ name: build-installers
 #   1) 推送 tag（如 v3.4.11），tag 必须与 backend/__init__.py 的 __version__ 一致；
 #   2) 在 Actions 页面手动运行（workflow_dispatch），可选是否创建 Draft Release。
 # 说明：PyInstaller 既无法跨平台也无法跨架构编译，因此 macOS 需要两种 runner 分别
-# 出包：arm64 用 macos-14（Apple Silicon），Intel 用 macos-15-intel（GitHub 在
-# macos-13 下线后新增的官方 x86_64 标签）。macOS 分钟按 10 倍计费，私有仓库会产生
-# 两份 macOS 费用。
+# 出包：arm64 用 macos-15（Apple Silicon），Intel 用 macos-15-intel（GitHub 在
+# macos-13 下线后新增的官方 x86_64 标签）。注意 macos-14 已被 Actions 拒用，
+# 它会解析成配置 macos-14-arm64-us-default 并报「不受支持」，job 拿不到 runner。
+# macOS 分钟按 10 倍计费，私有仓库会产生两份 macOS 费用。
 
 on:
   workflow_dispatch:
@@ -169,13 +170,13 @@ jobs:
     name: macOS 安装镜像（${{ matrix.arch }}）
     needs: meta
     # PyInstaller 不能跨架构编译，Apple Silicon 与 Intel 必须各用一种 runner：
-    # arm64 → macos-14（M1），x86_64 → macos-15-intel。
+    # arm64 → macos-15，x86_64 → macos-15-intel。
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: arm64
-            runner: macos-14
+            runner: macos-15
             python: '3.12'
           - arch: x86_64
             runner: macos-15-intel
@@ -248,7 +249,7 @@ jobs:
           cat > release-notes.tmpl <<'NOTES_EOF'
           ## 黑虎AI智剪 {{VERSION}}
 
-          安装包由 GitHub Actions 在干净检出上构建（Windows: python 3.13 + PyInstaller + Inno Setup；macOS: python 3.12 + PyInstaller + hdiutil，arm64 用 macos-14、x86_64 用 macos-15-intel 各自独立构建）。
+          安装包由 GitHub Actions 在干净检出上构建（Windows: python 3.13 + PyInstaller + Inno Setup；macOS: python 3.12 + PyInstaller + hdiutil，arm64 用 macos-15、x86_64 用 macos-15-intel 各自独立构建）。
 
           | 平台 | 文件 | 说明 |
           | --- | --- | --- |

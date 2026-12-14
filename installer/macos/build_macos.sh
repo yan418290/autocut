@@ -5,6 +5,9 @@
 # 依赖：Xcode 命令行工具、Python 3.10+（Intel 镜像必须 ≤ 3.12；ffmpeg/ffprobe 优先下载静态版）
 # PyInstaller 既不能跨平台也不能跨架构编译：Apple Silicon 镜像必须在 arm64
 # 机器上构建，Intel 镜像必须在 x86_64 机器上构建（CI 用 macos-15-intel）。
+# 注意：macOS 自带的 /bin/bash 是 3.2，在 set -u 下会把紧跟变量的多字节字符
+# （中文逗号、全角括号等）并进变量名，报“未定义的变量”。所有 $VAR 后面只要有
+# 中文，一律写成 ${VAR}。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -28,8 +31,8 @@ case "$HOST_ARCH" in
   x86_64|amd64)  HOST_ARCH="x86_64" ;;
 esac
 if [ "$HOST_ARCH" != "$TARGET_ARCH" ]; then
-  echo "本机是 $HOST_ARCH，无法构建 $TARGET_ARCH 镜像：请在对应架构的机器上运行" >&2
-  echo "（CI 中 arm64 用 macos-14 / x86_64 用 macos-15-intel）" >&2
+  echo "本机是 ${HOST_ARCH}，无法构建 ${TARGET_ARCH} 镜像：请在对应架构的机器上运行" >&2
+  echo "（CI 中 arm64 用 macos-15 / x86_64 用 macos-15-intel）" >&2
   exit 1
 fi
 if [ "$TARGET_ARCH" = "x86_64" ] \
@@ -37,7 +40,7 @@ if [ "$TARGET_ARCH" = "x86_64" ] \
   echo "Intel(x86_64) 镜像需要 Python ≤ 3.12：PyPI 上最后一个 x86_64 macOS torch 轮子是 2.2.2/cp312" >&2
   exit 1
 fi
-echo "构建架构：$TARGET_ARCH（宿主 $HOST_ARCH）"
+echo "构建架构：${TARGET_ARCH}（宿主 ${HOST_ARCH}）"
 
 BIN_DIR="$ROOT/installer/macos/bin"
 mkdir -p "$BIN_DIR"
@@ -71,7 +74,7 @@ for tool in ffmpeg ffprobe; do
     echo "静态 $tool 下载失败，尝试使用本机已有版本" >&2
     local_path="$(command -v "$tool" || true)"
     if [ -z "$local_path" ] && command -v brew >/dev/null 2>&1; then
-      echo "本机也没有 $tool，尝试 brew install ffmpeg" >&2
+      echo "本机也没有 ${tool}，尝试 brew install ffmpeg" >&2
       brew install ffmpeg
       local_path="$(command -v "$tool" || true)"
     fi
@@ -83,7 +86,7 @@ for tool in ffmpeg ffprobe; do
   fi
   rm -rf "$tmp"
   if [ ! -x "$BIN_DIR/$tool" ]; then
-    echo "缺少 $TARGET_ARCH 版 $tool：静态源下载失败且本机没有可用架构" >&2
+    echo "缺少 ${TARGET_ARCH} 版 ${tool}：静态源下载失败且本机没有可用架构" >&2
     exit 1
   fi
 done
@@ -135,7 +138,7 @@ built_archs="$(lipo -archs "$APP_BIN" 2>/dev/null || echo unknown)"
 case " $built_archs " in
   *" $TARGET_ARCH "*) ;;
   *)
-    echo "生成的可执行文件架构为 [$built_archs]，期望 $TARGET_ARCH，终止打包" >&2
+    echo "生成的可执行文件架构为 [${built_archs}]，期望 ${TARGET_ARCH}，终止打包" >&2
     echo "（若本机没有 lipo，请先安装 Xcode 命令行工具：xcode-select --install）" >&2
     exit 1
     ;;
