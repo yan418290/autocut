@@ -20,6 +20,97 @@ import logging
 logger = logging.getLogger('黑虎AI智剪')
 
 
+def normalize_source_key(video_path: object) -> str:
+    """归一化素材路径：相对路径按项目根目录解析，统一分隔符与大小写。"""
+    raw = str(video_path or '').strip().replace('\\', '/')
+    if not raw:
+        return ''
+    path = Path(raw)
+    if not path.is_absolute():
+        from backend.config.paths import PROJECT_ROOT
+        path = PROJECT_ROOT / path
+    try:
+        return str(path.resolve()).replace('\\', '/').lower()
+    except OSError:
+        return str(path.absolute()).replace('\\', '/').lower()
+
+
+def _plan_window(plan: Dict) -> Tuple[float, float]:
+    start = float(plan.get('start_time', plan.get('start', 0.0)) or 0.0)
+    end = float(plan.get('end_time', plan.get('end', 0.0)) or 0.0)
+    return start, end
+
+
+def match_dedup_plan(
+    plans: List[Dict],
+    source_video: object,
+    start: float,
+    end: float,
+    min_overlap_ratio: float = 0.5,
+) -> Optional[Dict]:
+    """按素材路径 + 时间重叠为单个片段匹配去重方案。
+
+    方案窗口来自镜头边界；混剪阶段会对镜头做配音匹配、卡点取中段等裁剪，
+    片段窗口因此可能只是方案窗口的子区间，所以按重叠比例取最优而不是精确相等。
+    素材路径一致的方案优先；无 source_video 的旧方案按通配处理作兼容后备。
+    """
+    if end <= start:
+        return None
+    clip_key = normalize_source_key(source_video)
+    best: Optional[Dict] = None
+    best_rank: Optional[Tuple[int, float]] = None
+    for plan in (plans if isinstance(plans, list) else []):
+        if not isinstance(plan, dict):
+            continue
+        if not (plan.get('has_transform', True) and plan.get('ffmpeg_filter')):
+            continue
+        p_start, p_end = _plan_window(plan)
+        overlap = min(end, p_end) - max(start, p_start)
+        if overlap <= 0:
+            continue
+        denominator = min(end - start, p_end - p_start)
+        ratio = overlap / denominator if denominator > 1e-6 else 0.0
+        if ratio < min_overlap_ratio:
+            continue
+        plan_key = normalize_source_key(plan.get('source_video') or plan.get('video_path'))
+        if plan_key and clip_key:
+            if plan_key != clip_key:
+                continue
+            source_match = 1
+        else:
+            source_match = 0
+        rank = (source_match, ratio)
+        if best_rank is None or rank > best_rank:
+            best, best_rank = plan, rank
+    return best
+
+
+def plan_from_dict(plan: object) -> Optional["SegmentTransform"]:
+    """把方案字典转换为 SegmentTransform，兼容旧字段 zoom_scale / flip_horizontal / rotation。"""
+    if isinstance(plan, SegmentTransform):
+        return plan
+    if not isinstance(plan, dict) or not plan:
+        return None
+
+    def _num(key: str, default) -> float:
+        try:
+            return float(plan.get(key, default))
+        except (TypeError, ValueError):
+            return float(default)
+
+    return SegmentTransform(
+        segment_index=0, start_time=0.0, end_time=0.0,
+        source_video=str(plan.get('source_video') or ''),
+        zoom=_num('zoom', plan.get('zoom_scale', 1.0)),
+        mirror=bool(plan.get('mirror', plan.get('flip_horizontal', False))),
+        saturation=_num('saturation', 1.0),
+        temperature=_num('temperature', 0.0),
+        tint=_num('tint', 0.0),
+        rotate=_num('rotate', plan.get('rotation', 0.0)),
+        has_transform=True,
+    )
+
+
 @dataclass
 class DedupConfig:
     """AI智能去重配置"""
@@ -61,6 +152,7 @@ class SegmentTransform:
     segment_index: int
     start_time: float
     end_time: float
+    source_video: str = ''
     zoom: float = 1.0
     mirror: bool = False
     saturation: float = 1.0
@@ -86,7 +178,8 @@ class AIDedupEngine:
             plan = SegmentTransform(
                 segment_index=i,
                 start_time=seg.get('start', 0.0),
-                end_time=seg.get('end', 0.0)
+                end_time=seg.get('end', 0.0),
+                source_video=str(seg.get('video_path') or seg.get('source_video') or ''),
             )
 
             # 随机放大
@@ -117,35 +210,45 @@ class AIDedupEngine:
         logger.info(f"AI去重方案生成完成：{len(plans)}段，{transformed_count}段有变换")
         return plans
 
-    def build_ffmpeg_filter(self, plan: SegmentTransform) -> str:
-        """为单个片段构建ffmpeg filter字符串"""
+    @staticmethod
+    def build_ffmpeg_filter(plan: SegmentTransform, source_size: Optional[Tuple[int, int]] = None) -> str:
+        """为单个片段构建ffmpeg filter字符串。
+
+        source_size 为源画面尺寸（宽、高）：给出时放大后精确还原到该尺寸，便于片段直拷拼接；
+        未给出时裁切到偶数尺寸，保证 yuv420p 编码可用。
+        """
         filters = []
 
         # 放大（用scale+crop实现）
         if plan.zoom > 1.0:
-            # 放大后裁剪回原尺寸
-            filters.append(f"scale=iw*{plan.zoom}:ih*{plan.zoom}")
-            filters.append(f"crop=iw/{plan.zoom}:ih/{plan.zoom}")
+            if source_size:
+                width, height = int(source_size[0]), int(source_size[1])
+                filters.append(f"scale=ceil({width}*{plan.zoom:.6f}):ceil({height}*{plan.zoom:.6f})")
+                filters.append(f"crop={width}:{height}")
+            else:
+                # 四舍五入到偶数：比截断更接近源尺寸，通常可精确还原
+                filters.append(f"scale=round(iw*{plan.zoom:.6f}/2)*2:round(ih*{plan.zoom:.6f}/2)*2")
+                filters.append(f"crop=round(iw/{plan.zoom:.6f}/2)*2:round(ih/{plan.zoom:.6f}/2)*2")
 
         # 镜像
         if plan.mirror:
             filters.append("hflip")
 
-        # 调色
-        if plan.saturation != 1.0 or plan.temperature != 0 or plan.tint != 0:
-            eq_parts = []
-            if plan.saturation != 1.0:
-                eq_parts.append(f"saturation={plan.saturation}")
-            if plan.temperature != 0:
-                # 色温用r/g/b gain近似
-                eq_parts.append(f"r='r+{plan.temperature*20}':b='b-{plan.temperature*20}'")
-            if plan.tint != 0:
-                eq_parts.append(f"g='g+{plan.tint*20}'")
-            filters.append("eq=" + ":".join(eq_parts))
+        # 调色：饱和度走 eq；色温/色调用 colorchannelmixer 的通道增益近似。
+        # eq 的 r/g/b 表达式只有 FFmpeg 7+ 提供，6.x 会报 Option not found。
+        if plan.saturation != 1.0:
+            filters.append(f"eq=saturation={plan.saturation:.4f}")
+        if plan.temperature != 0 or plan.tint != 0:
+            gains = {
+                'rr': 1.0 + plan.temperature,
+                'gg': 1.0 + plan.tint,
+                'bb': 1.0 - plan.temperature,
+            }
+            filters.append("colorchannelmixer=" + ":".join(f"{k}={v:.4f}" for k, v in gains.items()))
 
         # 旋转
         if plan.rotate != 0:
-            filters.append(f"rotate={plan.rotate}*PI/180:fillcolor=black")
+            filters.append(f"rotate={plan.rotate:.6f}*PI/180:fillcolor=black")
 
         return ",".join(filters)
 

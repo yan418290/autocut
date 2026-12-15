@@ -263,6 +263,7 @@ def ai_dedup_plan():
                         'segment_index': p.segment_index,
                         'start_time': p.start_time,
                         'end_time': p.end_time,
+                        'source_video': p.source_video,
                         'zoom': p.zoom,
                         'mirror': p.mirror,
                         'saturation': p.saturation,

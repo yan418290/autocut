@@ -27,6 +27,7 @@ from backend.engine import (
     SceneDetector
 )
 from backend.engine.beat_remix_engine import get_beat_remix_engine
+from backend.engine.ai_dedup_engine import AIDedupEngine, match_dedup_plan, plan_from_dict
 from backend.config.paths import AUDIO_DIR, PROJECT_ROOT
 
 logger = logging.getLogger(__name__)
@@ -230,6 +231,21 @@ class TaskService:
             })
         except Exception as e:
             logger.debug(f'进度推送失败 (任务 {task_id}): {e}')
+
+    def _dedup_filter_for(self, dedup_plans: List[Dict], source_path, start_sec: float, end_sec: float) -> Optional[str]:
+        """按素材+时间重叠匹配去重方案，并构造还原源尺寸的滤镜链，保证后续拼接尺寸一致。"""
+        plan = match_dedup_plan(dedup_plans, source_path, start_sec, end_sec)
+        if not plan:
+            return None
+        source_size = None
+        try:
+            info = self.video_processor.get_video_info(str(source_path)) or {}
+            width, height = int(info.get('width') or 0), int(info.get('height') or 0)
+            if width > 0 and height > 0:
+                source_size = (width, height)
+        except Exception:
+            source_size = None
+        return AIDedupEngine.build_ffmpeg_filter(plan_from_dict(plan), source_size=source_size)
 
     def process_task(self, task_id: str, task_type: str, input_data: Dict):
         """
@@ -565,11 +581,6 @@ class TaskService:
 
             # 已应用的去重方案在片段渲染阶段注入 FFmpeg 滤镜，避免仅停留在界面预览。
             dedup_plans = [item for item in (plan.get('dedup_plans') or []) if isinstance(item, dict)]
-            dedup_by_range = {
-                (round(float(item.get('start_time', item.get('start', 0))), 3),
-                 round(float(item.get('end_time', item.get('end', 0))), 3)): item
-                for item in dedup_plans if item.get('has_transform', True) and item.get('ffmpeg_filter')
-            }
 
             # 音乐卡点模式：优先尝试使用 BeatRemixEngine 进行智能卡点剪辑
             if mode == 'music':
@@ -625,13 +636,16 @@ class TaskService:
                                             raise RuntimeError('卡点匹配数据不满足固定输出时长契约')
 
                                         seg_out = segments_dir / f"{task_id}_seg_{idx:03d}.mp4"
+                                        dedup_filter = self._dedup_filter_for(dedup_plans, clip_path, start_sec, end_sec)
                                         if playback_speed != 1.0:
                                             ok_seg = self.video_processor.cut_video_with_speed(
-                                                clip_path, str(seg_out), start_sec, end_sec, playback_speed
+                                                clip_path, str(seg_out), start_sec, end_sec, playback_speed,
+                                                dedup_filter=dedup_filter
                                             )
                                         else:
                                             ok_seg = self.video_processor.cut_video(
-                                                clip_path, str(seg_out), start_sec, end_sec
+                                                clip_path, str(seg_out), start_sec, end_sec,
+                                                dedup_filter=dedup_filter
                                             )
                                         if not ok_seg or not seg_out.exists():
                                             raise RuntimeError('第 %s 个卡点片段裁切失败' % idx)
@@ -785,17 +799,14 @@ class TaskService:
                             duration = end_sec - start_sec
 
                             seg_out = segments_dir / f"{task_id}_clip_{idx:03d}.mp4"
-                            dedup_plan = dedup_by_range.get((round(start_sec, 3), round(end_sec, 3)))
-                            if dedup_plan:
-                                command = [
-                                    'ffmpeg', '-y', '-ss', str(start_sec), '-to', str(end_sec),
-                                    '-i', str(clip_path), '-vf', str(dedup_plan['ffmpeg_filter']),
-                                    '-c:v', 'libx264', '-c:a', 'aac', str(seg_out)
-                                ]
-                                transformed = subprocess.run(command, capture_output=True, text=True, timeout=600)
-                                ok_seg = transformed.returncode == 0 and seg_out.exists()
+                            dedup_filter = self._dedup_filter_for(dedup_plans, clip_path, start_sec, end_sec)
+                            if dedup_filter:
+                                ok_seg = self.video_processor.cut_video(
+                                    input_path=str(clip_path), output_path=str(seg_out),
+                                    start_time=start_sec, end_time=end_sec, dedup_filter=dedup_filter
+                                )
                                 if not ok_seg:
-                                    logger.warning('去重变换渲染失败，已回退原始裁剪: %s', transformed.stderr[-300:])
+                                    logger.warning('去重变换渲染失败，已回退原始裁剪')
                                     ok_seg = self.video_processor.cut_video(
                                         input_path=str(clip_path), output_path=str(seg_out),
                                         start_time=start_sec, end_time=end_sec

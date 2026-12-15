@@ -167,7 +167,8 @@ class VideoProcessor:
     def cut_video_with_speed(self, input_path: str, output_path: str,
                             start_time: float, end_time: float,
                             speed_factor: float = 1.0,
-                            progress_callback=None) -> bool:
+                            progress_callback=None,
+                            dedup_filter: str = None) -> bool:
         """
         剪切视频并应用变速效果（节拍卡点专用）
 
@@ -178,6 +179,7 @@ class VideoProcessor:
             end_time: 结束时间（秒）
             speed_factor: 速度因子（>1加速，<1减速）
             progress_callback: 进度回调函数
+            dedup_filter: 可选的去重变换滤镜链（放大/镜像/调色/旋转），与变速串联
 
         Returns:
             是否成功
@@ -196,13 +198,18 @@ class VideoProcessor:
                 # 音频变速需要在0.5-2.0范围内
                 audio_filter = f'atempo={audio_speed}' if 0.5 <= audio_speed <= 2.0 else ''
 
+                # 去重变换在前，变速在后，串联成一条滤镜链
+                video_filter = f'setpts={video_speed}*(PTS-STARTPTS)'
+                if dedup_filter:
+                    video_filter = f'{dedup_filter},{video_filter}'
+
                 cmd = [
                     self.ffmpeg_path,
                     '-ss', str(start_time),
                     '-t', str(duration),
                     '-i', input_path,
                     '-t', str(duration / speed_factor),
-                    '-filter:v', f'setpts={video_speed}*(PTS-STARTPTS)',
+                    '-filter:v', video_filter,
                 ]
 
                 if audio_filter:
@@ -221,7 +228,8 @@ class VideoProcessor:
                 logger.info(f'应用变速效果: speed={speed_factor:.2f}x')
             else:
                 # 无变速或超出范围，使用普通剪切
-                return self.cut_video(input_path, output_path, start_time, end_time, progress_callback)
+                return self.cut_video(input_path, output_path, start_time, end_time,
+                                      progress_callback=progress_callback, dedup_filter=dedup_filter)
 
             process = subprocess.Popen(
                 cmd,
@@ -250,7 +258,8 @@ class VideoProcessor:
 
     def cut_video(self, input_path: str, output_path: str,
                   start_time: float, end_time: float,
-                  progress_callback=None) -> bool:
+                  progress_callback=None,
+                  dedup_filter: str = None) -> bool:
         """
         剪切视频（重编码，确保画面完整）
 
@@ -260,6 +269,7 @@ class VideoProcessor:
             start_time: 开始时间（秒）
             end_time: 结束时间（秒）
             progress_callback: 进度回调函数
+            dedup_filter: 可选的去重变换滤镜链（放大/镜像/调色/旋转）
 
         Returns:
             是否成功
@@ -276,6 +286,10 @@ class VideoProcessor:
                 '-i', input_path,
                 '-ss', str(start_time),
                 '-t', str(duration),
+            ]
+            if dedup_filter:
+                cmd.extend(['-filter:v', str(dedup_filter)])
+            cmd.extend([
                 '-c:v', 'libx264',  # 重编码视频，避免黑屏
                 '-c:a', 'aac',      # 重编码音频
                 '-preset', 'veryfast',
@@ -283,7 +297,7 @@ class VideoProcessor:
                 '-movflags', '+faststart',  # Web优化
                 '-y',
                 output_path
-            ]
+            ])
 
             logger.info(f'执行视频剪切: {input_path} -> {output_path}')
             logger.info(f'时间范围: {start_time}s - {end_time}s')

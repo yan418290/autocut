@@ -19,6 +19,7 @@ except ImportError:
     cv2 = None
 
 from backend.config.paths import PROJECT_ROOT
+from backend.engine.ai_dedup_engine import match_dedup_plan
 from backend.engine.video_processor import VideoProcessor
 from backend.utils.intro_outro_detector import (
     compute_effective_ranges,
@@ -1544,19 +1545,15 @@ class RemixService:
             else:
                 timeline = engine.match_shots_to_voices(top_shots, voices, allow_reuse=True)
             dedup_plans = dedup_plans or []
-            dedup_by_range = {
-                (round(float(item.get('start_time', item.get('start', 0))), 3),
-                 round(float(item.get('end_time', item.get('end', 0))), 3)): item
-                for item in dedup_plans if isinstance(item, dict) and item.get('has_transform', True)
-            }
             for clip in timeline:
                 clip['source_video_path'] = clip.get('source_video')
                 clip['video_path'] = clip.get('source_video')
-                key = (
-                    round(float(clip.get('shot_start', clip.get('source_start', 0))), 3),
-                    round(float(clip.get('shot_end', clip.get('source_end', 0))), 3)
+                plan = match_dedup_plan(
+                    dedup_plans,
+                    clip.get('source_video'),
+                    float(clip.get('shot_start', clip.get('source_start', 0)) or 0),
+                    float(clip.get('shot_end', clip.get('source_end', 0)) or 0),
                 )
-                plan = dedup_by_range.get(key)
                 if plan:
                     clip['dedup_transform'] = plan
 
@@ -1877,6 +1874,18 @@ class RemixService:
                     (timeline_duration, target_duration, duration_status['duration_delta_seconds'])
                 )
 
+            # 去重方案：卡点源窗口是镜头的子区间，按素材+重叠比例匹配后挂到片段上渲染
+            dedup_plans = dedup_plans or []
+            for item in timeline:
+                plan = match_dedup_plan(
+                    dedup_plans,
+                    item.get('source_video'),
+                    float(item.get('source_start', 0) or 0),
+                    float(item.get('source_end', 0) or 0),
+                )
+                if plan:
+                    item['dedup_transform'] = plan
+
             result = {
                 'timeline': timeline,
                 'clip_count': len(timeline),
@@ -1886,6 +1895,7 @@ class RemixService:
                 'style': style,
                 'advanced_style': advanced_style,
                 'preferred_highlights_applied': bool(preferred_highlights),
+                'dedup_plans_applied': sum(1 for item in timeline if item.get('dedup_transform')),
                 'music_analysis': {
                     'tempo': music_analysis.get('tempo', 120),
                     'total_beats': len(beats_all),

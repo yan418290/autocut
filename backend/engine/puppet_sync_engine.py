@@ -25,6 +25,7 @@ from typing import List, Dict, Any, Optional, Tuple
 from datetime import datetime
 
 from backend.config.paths import PROJECT_ROOT
+from backend.engine.ai_dedup_engine import AIDedupEngine, plan_from_dict
 
 logger = logging.getLogger('黑虎AI智剪')
 STRICT_TIMELINE_VERSION = 1
@@ -213,6 +214,8 @@ class PuppetSyncEngine:
 
     def __init__(self):
         self.logger = logger
+        # 源画面尺寸缓存（按路径），供去重放大后还原尺寸使用
+        self._dedup_source_sizes: Dict[str, Tuple[int, int]] = {}
         self.last_original_audio_summary: Dict[str, Any] = {
             'requested': 0,
             'inserted': 0,
@@ -1296,36 +1299,43 @@ class PuppetSyncEngine:
             return 0.0
 
     @staticmethod
-    def _build_dedup_filters(item: Dict[str, Any]) -> str:
+    def _probe_size(path) -> Optional[Tuple[int, int]]:
+        """ffprobe 实测画面尺寸（宽、高），失败返回 None。"""
+        try:
+            probe = subprocess.run(
+                ['ffprobe', '-v', 'error', '-select_streams', 'v:0',
+                 '-show_entries', 'stream=width,height', '-of', 'csv=p=0', str(path)],
+                capture_output=True, text=True, timeout=60,
+            )
+            width, height = (probe.stdout or '').strip().split(',')[:2]
+            return int(width), int(height)
+        except Exception:
+            return None
+
+    def _build_dedup_filters(
+        self, item: Dict[str, Any], video_path: Optional[Path] = None, *, strict: bool = False,
+    ) -> str:
         """根据 clip 的 dedup_transform 构造去重变换滤镜链。
 
-        支持字段：flip_horizontal / rotation(度) / zoom_scale(>1.0)。
+        方案字段与 AIDedupEngine 一致（zoom / mirror / rotate / saturation / temperature / tint），
+        同时兼容旧字段 zoom_scale / flip_horizontal / rotation。
         返回的滤镜链需置于 setpts/trim 之前，以逗号串联；无变换时返回空串。
+        非严格时间轴下放大后还原到源画面尺寸，保证片段可直拷拼接。
         """
         dt = item.get('dedup_transform') if isinstance(item, dict) else None
-        if not dt:
+        plan = plan_from_dict(dt)
+        if plan is None:
             return ''
-        filters: List[str] = []
-        if dt.get('flip_horizontal'):
-            filters.append('hflip')
-        rotation = dt.get('rotation')
-        if rotation:
-            try:
-                rad = float(rotation) * math.pi / 180.0
-            except (TypeError, ValueError):
-                rad = 0.0
-            if not math.isclose(rad, 0.0, abs_tol=1e-6):
-                filters.append(f'rotate={rad:.6f}')
-        zoom = dt.get('zoom_scale')
-        if zoom:
-            try:
-                zoom = float(zoom)
-            except (TypeError, ValueError):
-                zoom = 0.0
-            if zoom > 1.0:
-                filters.append(f'scale=iw*{zoom:.6f}:ih*{zoom:.6f}')
-                filters.append(f'crop=iw/{zoom:.6f}:ih/{zoom:.6f}')
-        return ','.join(filters)
+
+        source_size = None
+        if plan.zoom > 1.0 and not strict and video_path:
+            key = str(video_path)
+            source_size = self._dedup_source_sizes.get(key)
+            if source_size is None:
+                source_size = self._probe_size(video_path)
+                if source_size:
+                    self._dedup_source_sizes[key] = source_size
+        return AIDedupEngine.build_ffmpeg_filter(plan, source_size=source_size)
 
     def _render_single_clip(
         self, video_path: Path, item: Dict[str, Any], output_path: Path,
@@ -1339,8 +1349,8 @@ class PuppetSyncEngine:
         target_duration = max(0.05, float(item.get('final_duration') or item.get('audio_duration') or (src_end - src_start)))
         freeze = item.get('freeze_tail', False)
         freeze_dur = float(item.get('freeze_duration', 0))
-        # 去重变换滤镜链（general_mode_remix 写入），渲染时应用，置于 setpts/trim 之前
-        dedup_filters = self._build_dedup_filters(item)
+        # 去重变换滤镜链（general_mode_remix / music_beat_remix 写入），渲染时应用，置于 setpts/trim 之前
+        dedup_filters = self._build_dedup_filters(item, video_path, strict=strict_frames is not None)
 
         if strict_frames is not None:
             if strategy not in {'direct', 'cut_highlight', 'slow_down', 'freeze'}:
