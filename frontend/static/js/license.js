@@ -1,8 +1,9 @@
 /*
- * 黑虎AI智剪 - 功能授权前端（license-manager 接入）
+ * 黑虎AI智剪 - 整体授权前端（license-manager 接入）
  *
- * 策略：入口卡片/导航始终可见，但未授权功能加锁；点击触发激活弹窗。
- * 后端 /api/* 同步返回 403 LICENSE_REQUIRED，这里统一捕获并弹出激活窗。
+ * 一个授权码覆盖全部功能（原创剪辑解说 / 混剪模式 / AI配音），不再按
+ * feature_config 分项判定。入口卡片/导航始终可见，整体未解锁时加锁；
+ * 点击触发激活弹窗；后端 /api/* 返回 403 LICENSE_REQUIRED，这里统一捕获弹窗。
  * 必须联网：心跳失败即全部功能锁定，因此状态会周期性刷新。
  *
  * 本文件自包含（自带样式与弹窗），base.html / home.html / mode_select.html
@@ -14,10 +15,10 @@
     var STATUS_URL = '/api/license/status';
     var ACTIVATE_URL = '/api/license/activate';
     var REFRESH_MS = 60000;
+    var FULL_ACCESS = 'full_access';
 
     var state = null;
     var modalEl = null;
-    var pendingFeature = '';
     var refreshing = false;
 
     // -------------------------------------------------------------- 样式注入
@@ -54,13 +55,12 @@
         'background:rgba(248,114,114,.10);border:1px solid rgba(248,114,114,.28);color:#FCA5A5;}',
         '.hx-tip.hx-ok{background:rgba(54,211,153,.10);border-color:rgba(54,211,153,.3);color:#6EE7B7;}',
         '.hx-tip.hx-info{background:rgba(22,93,255,.10);border-color:rgba(22,93,255,.28);color:#BFDBFE;}',
-        '.hx-grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;}',
-        '.hx-cell{padding:9px 10px;border-radius:10px;border:1px solid rgba(51,65,85,.55);',
-        'background:rgba(15,23,42,.5);font-size:12px;line-height:1.5;}',
-        '.hx-cell b{display:block;font-size:13px;margin-bottom:3px;color:#F8FAFC;}',
-        '.hx-cell.hx-on{border-color:rgba(54,211,153,.45);}',
-        '.hx-cell.hx-on b{color:#36D399;}',
-        '.hx-cell.hx-off b{color:#FBBD23;}',
+        '.hx-card{padding:12px 14px;border-radius:12px;border:1px solid rgba(51,65,85,.55);',
+        'background:rgba(15,23,42,.5);font-size:12px;line-height:1.6;display:flex;flex-direction:column;gap:3px;}',
+        '.hx-card b{display:block;font-size:14px;color:#F8FAFC;}',
+        '.hx-card.hx-on{border-color:rgba(54,211,153,.45);}',
+        '.hx-card.hx-on b{color:#36D399;}',
+        '.hx-card.hx-off b{color:#FBBD23;}',
         '.hx-dialog footer{padding:12px 20px 18px;display:flex;gap:10px;justify-content:flex-end;',
         'border-top:1px solid rgba(51,65,85,.5);flex-wrap:wrap;}',
         '.hx-btn{padding:9px 16px;border-radius:10px;border:1px solid transparent;font-size:14px;',
@@ -86,7 +86,7 @@
         '.hx-pill .hx-dot{width:7px;height:7px;border-radius:50%;background:#36D399;}',
         '.hx-pill.hx-warn .hx-dot{background:#FBBD23;}',
         '.hx-pill.hx-bad .hx-dot{background:#F87272;}',
-        '@media (max-width:720px){.hx-grid{grid-template-columns:1fr}.hx-pill{bottom:64px;right:10px}}'
+        '@media (max-width:720px){.hx-pill{bottom:64px;right:10px}}'
     ].join('\n');
 
     function injectStyle() {
@@ -104,17 +104,11 @@
         });
     }
 
-    function featureLabel(key) {
-        if (!key) return '该功能';
-        var f = state && state.features && state.features[key];
-        return (f && f.label) || key;
-    }
-
-    function isEnabled(key) {
+    function isUnlocked() {
         if (!state) return false;
         if (state.enabled === false) return true;
-        var f = state.features && state.features[key];
-        return !!(f && f.enabled);
+        if (typeof state.unlocked === 'boolean') return state.unlocked;
+        return !state.locked;
     }
 
     function routeFeature(href) {
@@ -160,9 +154,9 @@
         Array.prototype.forEach.call(nodes, function (node) {
             var key = node.getAttribute('data-license-feature') || routeFeature(node.getAttribute('href') || '');
             if (!key) key = modeFeature(node.getAttribute('data-mode'));
-            if (!key || !state.features || !state.features[key]) return;
+            if (!key) return;
             node.setAttribute('data-license-feature', key);
-            var ok = isEnabled(key);
+            var ok = isUnlocked();
             var badge = node.querySelector(':scope > .hx-lock-badge');
             var veil = node.querySelector(':scope > .hx-lock-veil');
             if (ok) {
@@ -192,9 +186,9 @@
     function modeFeature(mode) {
         if (!mode) return '';
         var m = String(mode).toLowerCase();
-        if (m.indexOf('commentary') >= 0 || m.indexOf('original') >= 0) return 'original_commentary';
-        if (m.indexOf('remix') >= 0 || m.indexOf('mix') >= 0 || m.indexOf('auto') >= 0) return 'remix_mode';
-        if (m.indexOf('voice') >= 0 || m.indexOf('dub') >= 0) return 'ai_voiceover';
+        if (m.indexOf('commentary') >= 0 || m.indexOf('original') >= 0) return FULL_ACCESS;
+        if (m.indexOf('remix') >= 0 || m.indexOf('mix') >= 0 || m.indexOf('auto') >= 0) return FULL_ACCESS;
+        if (m.indexOf('voice') >= 0 || m.indexOf('dub') >= 0) return FULL_ACCESS;
         return '';
     }
 
@@ -207,7 +201,7 @@
             pill.id = 'hx-license-pill';
             pill.type = 'button';
             pill.className = 'hx-pill';
-            pill.addEventListener('click', function () { openModal(''); });
+            pill.addEventListener('click', function () { openModal(); });
             document.body.appendChild(pill);
         }
         var cls = 'hx-pill';
@@ -217,23 +211,14 @@
         } else if (!state.activated) {
             cls += ' hx-bad';
             text = '未激活 · 点击输入授权码';
-        } else if (!state.online) {
+        } else if (isUnlocked()) {
+            text = '已授权 · 全部功能可用';
+        } else if (state.reason === 'network_unreachable') {
             cls += ' hx-bad';
             text = '授权服务器连接失败 · 功能已锁定';
         } else {
-            var unlocked = 0;
-            Object.keys(state.features || {}).forEach(function (k) {
-                if (state.features[k].enabled) unlocked += 1;
-            });
-            if (unlocked === 0) {
-                cls += ' hx-bad';
-                text = '当前授权未包含任何功能';
-            } else if (unlocked < Object.keys(state.features || {}).length) {
-                cls += ' hx-warn';
-                text = '已授权 ' + unlocked + ' / 3 个功能';
-            } else {
-                text = '全部功能已授权';
-            }
+            cls += ' hx-bad';
+            text = state.message || '功能已锁定';
         }
         pill.className = cls;
         pill.innerHTML = '<span class="hx-dot"></span><span>' + esc(text) + '</span>';
@@ -252,36 +237,31 @@
         if (ev.key === 'Escape') closeModal();
     }
 
-    function featureGrid() {
+    function summaryCard() {
         if (!state) return '';
-        var keys = state.feature_keys || [];
-        var cells = keys.map(function (k) {
-            var f = (state.features || {})[k] || {};
-            var on = !!f.enabled;
-            var exp = f.expires_at ? String(f.expires_at).slice(0, 10) : (state.license && state.license.is_permanent ? '永久' : '—');
-            return '<div class="hx-cell ' + (on ? 'hx-on' : 'hx-off') + '">'
-                + '<b>' + (on ? '<i class="fa fa-unlock-alt"></i> ' : '<i class="fa fa-lock"></i> ') + esc(f.label || k) + '</b>'
-                + '<span class="hx-muted">' + esc(f.description || '') + '</span>'
-                + '<div class="hx-muted" style="margin-top:4px">到期：' + esc(exp) + '</div>'
-                + (f.message ? '<div class="hx-muted" style="margin-top:2px">' + esc(f.message) + '</div>' : '')
-                + '</div>';
-        }).join('');
-        return '<div class="hx-grid">' + cells + '</div>';
+        var on = isUnlocked();
+        var lic = state.license || null;
+        var exp = '—';
+        if (lic) {
+            if (lic.is_permanent) exp = '永久';
+            else if (lic.expires_at) exp = String(lic.expires_at).slice(0, 10);
+        }
+        return '<div class="hx-card ' + (on ? 'hx-on' : 'hx-off') + '">'
+            + '<b>' + (on ? '<i class="fa fa-unlock-alt"></i> ' : '<i class="fa fa-lock"></i> ')
+            + esc(state.label || '整体授权') + '</b>'
+            + '<span class="hx-muted">' + esc(state.description || '') + '</span>'
+            + '<div class="hx-muted" style="margin-top:4px">到期：' + esc(exp) + '</div>'
+            + (!on && state.message ? '<div class="hx-muted" style="margin-top:2px">' + esc(state.message) + '</div>' : '')
+            + '</div>';
     }
 
-    function openModal(featureKey) {
+    function openModal() {
         injectStyle();
         closeModal();
-        pendingFeature = featureKey || '';
         var wrap = document.createElement('div');
         wrap.className = 'hx-mask';
-        var msg = '';
-        if (pendingFeature && state && state.features && state.features[pendingFeature]) {
-            msg = state.features[pendingFeature].message || '';
-        } else if (state) {
-            msg = state.message || '';
-        }
-        if (!msg) msg = '此功能需要授权后才能使用，请输入授权码完成激活。';
+        var msg = (state && state.message) || '';
+        if (!msg) msg = '此软件需要授权后才能使用，请输入授权码完成激活。';
 
         var lic = (state && state.license) || null;
         var fp = (state && state.hardware_fingerprint) || '';
@@ -290,12 +270,11 @@
         wrap.innerHTML =
             '<div class="hx-dialog" role="dialog" aria-modal="true">'
             + '<header>'
-            + '<h3><i class="fa fa-shield" style="color:#165DFF"></i> '
-            + (pendingFeature ? esc(featureLabel(pendingFeature)) + ' · 需要授权' : '软件授权') + '</h3>'
+            + '<h3><i class="fa fa-shield" style="color:#165DFF"></i> 软件授权</h3>'
             + '<p>' + esc(msg) + '</p>'
             + '</header>'
             + '<div class="hx-body">'
-            + featureGrid()
+            + summaryCard()
             + '<div id="hx-license-feedback"></div>'
             + '<div>'
             + '<label for="hx-auth-code">授权码</label>'
@@ -451,12 +430,11 @@
             }
         }
         if (!host || !state) return;
-        var feature = host.getAttribute('data-license-feature');
         if (state.enabled === false) return;
-        if (!isEnabled(feature)) {
+        if (!isUnlocked()) {
             ev.preventDefault();
             ev.stopPropagation();
-            openModal(feature);
+            openModal();
         }
     }
 
@@ -476,7 +454,7 @@
                                 refresh(false).then(function () {
                                     applyLocks();
                                     renderPill();
-                                    openModal(json.feature || '');
+                                    openModal();
                                 });
                             }
                         }).catch(function () { /* 非 JSON 响应忽略 */ });
@@ -501,7 +479,7 @@
                             refresh(false).then(function () {
                                 applyLocks();
                                 renderPill();
-                                openModal(json.feature || '');
+                                openModal();
                             });
                         }
                     }
@@ -529,7 +507,7 @@
         refresh: refresh,
         open: openModal,
         close: closeModal,
-        isEnabled: isEnabled
+        isEnabled: isUnlocked
     };
 
     if (document.readyState === 'loading') {

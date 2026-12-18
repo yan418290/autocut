@@ -36,8 +36,8 @@ logging:
   max_size: 10485760  # 10MB
   backup_count: 5
 
-# 功能授权（license-manager）。三个功能分别授权：
-#   original_commentary 原创剪辑解说 / remix_mode 混剪模式 / ai_voiceover AI配音
+# 功能授权（license-manager）。整体授权：一个授权码解锁全部功能
+# （原创剪辑解说 / 混剪模式 / AI配音），不再读取 feature_config 分项开关。
 license:
   enabled: true
   server_url: https://oauth.blacktigerai.com

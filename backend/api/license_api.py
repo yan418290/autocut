@@ -1,17 +1,24 @@
-"""授权相关接口。
+"""授权相关接口（整体授权：一个授权码覆盖全部功能）。
 
-- GET  /api/license/status      当前授权与三功能可用性（前端锁定判断的唯一来源）
+- GET  /api/license/status      当前整体授权状态（前端锁定判断的唯一来源）
 - POST /api/license/activate    授权码激活（可临时指定服务器地址）
 - POST /api/license/verify      主动联网校验（心跳）
 - POST /api/license/deactivate  清除本机授权
 - GET  /api/license/fingerprint 本机硬件指纹（客服解绑用）
+- GET  /api/license/features    授权覆盖范围（整体授权单一标识）与当前状态
 """
 
 import logging
 
 from flask import jsonify, request
 
-from backend.license.features import FEATURE_KEYS, FEATURE_LABELS
+from backend.license.features import (
+    FEATURE_KEYS,
+    FEATURE_LABELS,
+    FULL_ACCESS_DESCRIPTION,
+    FULL_ACCESS_KEY,
+    FULL_ACCESS_LABEL,
+)
 from backend.license.fingerprint import fingerprint_source, get_hardware_fingerprint
 from backend.license.service import get_license_service
 
@@ -73,7 +80,13 @@ def register_license_routes(app):
             'code': 0,
             'msg': 'success',
             'data': {
-                'features': [{'key': key, 'label': FEATURE_LABELS.get(key, key)} for key in FEATURE_KEYS],
+                'features': [
+                    {'key': key, 'label': FEATURE_LABELS.get(key, FULL_ACCESS_LABEL)}
+                    for key in FEATURE_KEYS
+                ],
+                'feature': FULL_ACCESS_KEY,
+                'label': FULL_ACCESS_LABEL,
+                'description': FULL_ACCESS_DESCRIPTION,
                 'status': service.public_state(),
             },
         })

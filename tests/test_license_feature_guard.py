@@ -10,11 +10,14 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 import backend.license.verifier as verifier
-from backend.license.features import features_for_page, features_for_path
+from backend.license.features import (
+    FULL_ACCESS_KEY,
+    FULL_ACCESS_LABEL,
+    features_for_page,
+    features_for_path,
+)
 from backend.license.fingerprint import get_hardware_fingerprint
 from backend.license.service import LicenseService
-
-FEATURES = ('ai_voiceover', 'original_commentary', 'remix_mode')
 
 
 def make_inner(**overrides):
@@ -30,6 +33,7 @@ def make_inner(**overrides):
         'generated_at': '2026-01-01T00:00:00Z',
         'authorization_code': 'ABCD1234EFGH5678',
         'card_type_name': '标准版',
+        # 整体授权：feature_config 分项开关不再参与客户端判定，这里保留旧结构验证兼容性
         'feature_config': {'original_commentary': True, 'remix_mode': False, 'ai_voiceover': True},
         'feature_expires_at': {'original_commentary': future, 'ai_voiceover': '9999-12-31T23:59:59Z'},
     }
@@ -62,19 +66,23 @@ class VerifierTests(unittest.TestCase):
             format=serialization.PublicFormat.SubjectPublicKeyInfo,
         ))
 
-    def test_valid_signature_and_features(self):
+    def test_valid_signature_and_payload_fields(self):
         payload = verifier.verify_license_file(sign_text(make_inner(), self.key), public_key_path=self.pub)
         self.assertEqual(payload.license_key, 'LK-TEST')
-        self.assertTrue(payload.feature_enabled('original_commentary'))
-        self.assertFalse(payload.feature_enabled('remix_mode'))
-        self.assertTrue(payload.feature_enabled('ai_voiceover'))
         self.assertEqual(payload.hardware_fingerprint, get_hardware_fingerprint())
         self.assertIn('*', payload.to_public_dict()['authorization_code'])
 
-    def test_missing_feature_key_is_not_entitled(self):
-        inner = make_inner(feature_config={'original_commentary': True}, feature_expires_at={})
-        payload = verifier.verify_license_file(sign_text(inner, self.key), public_key_path=self.pub)
+    def test_legacy_feature_switches_still_parseable(self):
+        payload = verifier.verify_license_file(sign_text(make_inner(), self.key), public_key_path=self.pub)
+        # verifier 保留解析能力，但客户端整体授权判定不再读取这些开关
+        self.assertTrue(payload.feature_enabled('original_commentary'))
         self.assertFalse(payload.feature_enabled('remix_mode'))
+        self.assertTrue(payload.feature_enabled('ai_voiceover'))
+
+    def test_empty_feature_config_accepted(self):
+        inner = make_inner(feature_config={}, feature_expires_at={})
+        payload = verifier.verify_license_file(sign_text(inner, self.key), public_key_path=self.pub)
+        self.assertEqual(payload.feature_config, {})
 
     def test_tampered_payload_rejected(self):
         text = sign_text(make_inner(), self.key)
@@ -102,15 +110,15 @@ class VerifierTests(unittest.TestCase):
 
 class ServiceGuardTests(unittest.TestCase):
     def setUp(self):
-        key = rsa.generate_private_key(public_exponent=65537, key_size=2048, backend=default_backend())
+        self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048, backend=default_backend())
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        pub = Path(temp.name) / 'rsa_public_key.pem'
-        pub.write_bytes(key.public_key().public_bytes(
+        self.pub = Path(temp.name) / 'rsa_public_key.pem'
+        self.pub.write_bytes(self.key.public_key().public_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PublicFormat.SubjectPublicKeyInfo,
         ))
-        payload = verifier.verify_license_file(sign_text(make_inner(), key), public_key_path=pub)
+        payload = self.make_payload()
         self.service = LicenseService()
         self.service.configure({
             'enabled': True,
@@ -127,102 +135,156 @@ class ServiceGuardTests(unittest.TestCase):
     def tearDown(self):
         self.service.stop_heartbeat()
 
+    def make_payload(self, **overrides):
+        return verifier.verify_license_file(
+            sign_text(make_inner(**overrides), self.key), public_key_path=self.pub
+        )
+
     def set_online(self, online, reason):
         self.service._online_ok = online
         self.service._reason = reason
-        self.service._rebuild_features()
 
-    def test_offline_locks_entitled_feature(self):
-        verdict = self.service.check_path('/api/commentary/analyze')
-        self.assertFalse(verdict['allowed'])
-        self.assertEqual(verdict['reason'], 'network_unreachable')
-        self.assertEqual(verdict['feature'], 'original_commentary')
+    def test_offline_locks_all_protected_endpoints(self):
+        for path in ('/api/commentary/analyze', '/api/remix/start', '/api/voiceover/generate',
+                     '/api/advanced/highlight/select', '/api/voiceover/preview'):
+            verdict = self.service.check_path(path)
+            self.assertFalse(verdict['allowed'], path)
+            self.assertEqual(verdict['reason'], 'network_unreachable', path)
+            self.assertEqual(verdict['feature'], FULL_ACCESS_KEY, path)
+            self.assertEqual(verdict['feature_label'], FULL_ACCESS_LABEL, path)
+            self.assertEqual(verdict['required_features'], [FULL_ACCESS_KEY], path)
+            self.assertTrue(verdict['message'], path)
 
-    def test_not_entitled_feature_reports_its_own_reason(self):
-        verdict = self.service.check_path('/api/remix/start')
-        self.assertFalse(verdict['allowed'])
-        self.assertEqual(verdict['feature'], 'remix_mode')
-        self.assertEqual(verdict['reason'], 'feature_not_entitled')
-        self.assertIn('未包含', verdict['message'])
+    def test_online_allows_all_protected_endpoints(self):
+        self.set_online(True, 'ok')
+        for path in ('/api/commentary/analyze', '/api/remix/start', '/api/voiceover/generate',
+                     '/api/voiceover/preview', '/api/advanced/highlight/select',
+                     '/api/advanced/highlight-extract', '/api/advanced/export', '/api/ai/smart-clip',
+                     '/commentary', '/remix', '/voiceover', '/voice_config'):
+            verdict = self.service.check_path(path)
+            self.assertTrue(verdict['allowed'], path)
+            self.assertEqual(verdict['feature'], FULL_ACCESS_KEY, path)
+            self.assertEqual(verdict['reason'], 'ok', path)
+
+    def test_online_ignores_feature_config_switches(self):
+        # 旧授权码带三功能开关：remix_mode=false 也不能再锁住混剪
+        self.set_online(True, 'ok')
+        self.assertTrue(self.service.check_path('/api/remix/start')['allowed'])
+        self.assertTrue(self.service.check_path('/remix')['allowed'])
+        # 全 false 或空 feature_config 的新码同样整体放行
+        self.service._payload = self.make_payload(feature_config={}, feature_expires_at={})
+        self.assertTrue(self.service.check_path('/api/commentary/analyze')['allowed'])
+        self.service._payload = self.make_payload(
+            feature_config={'original_commentary': False, 'remix_mode': False, 'ai_voiceover': False},
+            feature_expires_at={},
+        )
+        self.assertTrue(self.service.check_path('/api/remix/start')['allowed'])
+        self.assertTrue(self.service.check_path('/api/voiceover/generate')['allowed'])
 
     def test_public_and_unmapped_paths_allowed(self):
-        for path in ('/api/license/status', '/api/health', '/api/config/ai', '/api/projects/list', '/settings'):
+        for path in ('/api/license/status', '/api/health', '/api/config/ai', '/api/projects/list', '/settings', '/editor'):
             self.assertTrue(self.service.check_path(path)['allowed'], path)
 
-    def test_online_allows_entitled_and_shared_only(self):
-        self.set_online(True, 'ok')
-        self.assertTrue(self.service.check_path('/api/commentary/analyze')['allowed'])
-        self.assertTrue(self.service.check_path('/api/voiceover/generate')['allowed'])
-        self.assertTrue(self.service.check_path('/api/voiceover/preview')['allowed'])
-        self.assertFalse(self.service.check_path('/api/remix/start')['allowed'])
-        self.assertFalse(self.service.check_path('/remix')['allowed'])
-
-    def test_losing_heartbeat_relocks(self):
+    def test_losing_heartbeat_relocks_and_recovery_unlocks(self):
         self.set_online(True, 'ok')
         self.assertTrue(self.service.check_path('/api/commentary/analyze')['allowed'])
         self.set_online(False, 'network_unreachable')
         self.assertFalse(self.service.check_path('/api/commentary/analyze')['allowed'])
-
-    def test_shared_endpoint_declares_any_feature(self):
-        verdict = self.service.check_path('/api/voiceover/preview')
-        self.assertEqual(set(verdict['required_features']), {'original_commentary', 'ai_voiceover'})
+        self.set_online(True, 'ok')
+        self.assertTrue(self.service.check_path('/api/remix/start')['allowed'])
 
     def test_disabled_switch_allows_everything(self):
         off = LicenseService()
         off.configure({'enabled': False}, software_version='3.4.11')
         self.assertTrue(off.check_path('/api/remix/start')['allowed'])
+        self.assertTrue(off.is_feature_enabled(FULL_ACCESS_KEY))
+        state = off.public_state()
+        self.assertTrue(state['unlocked'])
+        self.assertFalse(state['locked'])
+
+    def test_not_activated_reports_reason(self):
+        fresh = LicenseService()
+        fresh.configure({'enabled': True, 'server_url': 'http://127.0.0.1:1'}, software_version='3.4.11')
+        fresh._payload = None
+        fresh._activated = False
+        fresh._online_ok = False
+        fresh._reason = 'not_activated'
+        verdict = fresh.check_path('/api/remix/start')
+        self.assertFalse(verdict['allowed'])
+        self.assertEqual(verdict['feature'], FULL_ACCESS_KEY)
+        self.assertEqual(verdict['reason'], 'not_activated')
+        self.assertIn('激活', verdict['message'])
+
+    def test_is_feature_enabled_reflects_whole_state(self):
+        self.assertFalse(self.service.is_feature_enabled(FULL_ACCESS_KEY))
+        self.set_online(True, 'ok')
+        self.assertTrue(self.service.is_feature_enabled(FULL_ACCESS_KEY))
+        # 兼容调用：任何功能键都只看整体授权状态
+        self.assertTrue(self.service.is_feature_enabled('remix_mode'))
 
     def test_public_state_shape(self):
         state = self.service.public_state()
         self.assertTrue(state['activated'])
         self.assertFalse(state['online'])
         self.assertTrue(state['locked'])
+        self.assertFalse(state['unlocked'])
         self.assertTrue(state['require_online'])
-        self.assertEqual(sorted(state['features']), list(FEATURES))
-        self.assertEqual(tuple(state['page_routes']['/commentary']), ('original_commentary',))
+        self.assertEqual(state['feature'], FULL_ACCESS_KEY)
+        self.assertEqual(state['label'], FULL_ACCESS_LABEL)
+        self.assertTrue(state['description'])
+        self.assertNotIn('features', state)
+        for route in ('/commentary', '/remix', '/voiceover', '/voice_config'):
+            self.assertEqual(tuple(state['page_routes'][route]), (FULL_ACCESS_KEY,), route)
+
+    def test_public_state_unlocked_after_online(self):
+        self.set_online(True, 'ok')
+        state = self.service.public_state()
+        self.assertTrue(state['unlocked'])
+        self.assertFalse(state['locked'])
+        self.assertEqual(state['reason'], 'ok')
+        self.assertEqual(state['message'], '')
 
 
 class FeatureMapTests(unittest.TestCase):
-    def test_commentary_endpoints(self):
+    def test_former_commentary_endpoints_are_protected(self):
         for path in ('/api/commentary/analyze', '/api/advanced/script-doctor/diagnose',
                      '/api/advanced/script-purify', '/api/advanced/narration-styles',
                      '/api/advanced/aigc/process', '/api/advanced/stream/llm',
                      '/api/advanced/highlight-extract', '/api/advanced/av-force-sync'):
-            self.assertEqual(features_for_path(path), ('original_commentary',), path)
+            self.assertEqual(features_for_path(path), (FULL_ACCESS_KEY,), path)
 
-    def test_remix_endpoints(self):
+    def test_former_remix_endpoints_are_protected(self):
         for path in ('/api/remix/start', '/api/advanced/curated-remake/match', '/api/advanced/ai-dedup/plan',
                      '/api/advanced/coverage-audit', '/api/advanced/force-align', '/api/advanced/highlight/select'):
-            self.assertEqual(features_for_path(path), ('remix_mode',), path)
+            self.assertEqual(features_for_path(path), (FULL_ACCESS_KEY,), path)
 
-    def test_voiceover_endpoints(self):
+    def test_former_voiceover_endpoints_are_protected(self):
         for path in ('/api/voiceover/generate', '/api/voiceover/batch-generate', '/api/voiceover/create',
-                     '/api/voiceover/generate-and-download', '/api/advanced/tts/synthesize',
-                     '/api/advanced/stream/tts', '/api/ai/tts', '/api/local-voice-clone/upload-train'):
-            self.assertEqual(features_for_path(path), ('ai_voiceover',), path)
+                     '/api/voiceover/generate-and-download', '/api/voiceover/preview', '/api/voiceover/unknown-action',
+                     '/api/advanced/tts/synthesize', '/api/advanced/stream/tts', '/api/ai/tts', '/api/ai/voiceover',
+                     '/api/local-voice-clone/upload-train', '/api/local-voice-clone/generate'):
+            self.assertEqual(features_for_path(path), (FULL_ACCESS_KEY,), path)
 
-    def test_longest_prefix_wins_over_shared_fallback(self):
-        self.assertEqual(features_for_path('/api/voiceover/generate'), ('ai_voiceover',))
-        self.assertEqual(set(features_for_path('/api/voiceover/preview')),
-                         {'original_commentary', 'ai_voiceover'})
-        self.assertEqual(set(features_for_path('/api/voiceover/unknown-action')),
-                         {'original_commentary', 'ai_voiceover'})
+    def test_shared_and_export_endpoints_are_protected(self):
+        for path in ('/api/advanced/export', '/api/advanced/highlight', '/api/advanced/script-match',
+                     '/api/ai/smart-clip'):
+            self.assertEqual(features_for_path(path), (FULL_ACCESS_KEY,), path)
 
-    def test_highlight_prefixes_are_not_confused(self):
-        self.assertEqual(features_for_path('/api/advanced/highlight/select'), ('remix_mode',))
-        self.assertEqual(features_for_path('/api/advanced/highlight-extract'), ('original_commentary',))
+    def test_highlight_prefixes_both_protected(self):
+        self.assertEqual(features_for_path('/api/advanced/highlight/select'), (FULL_ACCESS_KEY,))
+        self.assertEqual(features_for_path('/api/advanced/highlight-extract'), (FULL_ACCESS_KEY,))
 
     def test_public_and_undeclared_endpoints_unprotected(self):
-        for path in ('/api/health', '/api/license/status', '/api/config/ai', '/api/settings',
-                     '/api/advanced/checkpoint/resume', '/api/ai/asr', '/api/local-voice-clone/health',
-                     '/api/projects/list', '/api/video/info'):
+        for path in ('/api/health', '/api/license/status', '/api/license/activate', '/api/config/ai',
+                     '/api/settings', '/api/advanced/checkpoint/resume', '/api/ai/asr',
+                     '/api/local-voice-clone/health', '/api/projects/list', '/api/video/info'):
             self.assertEqual(features_for_path(path), (), path)
 
     def test_page_routes(self):
-        self.assertEqual(features_for_page('/commentary'), ('original_commentary',))
-        self.assertEqual(features_for_page('remix/'), ('remix_mode',))
-        self.assertEqual(features_for_page('/voiceover'), ('ai_voiceover',))
-        self.assertEqual(features_for_page('/voice_config'), ('ai_voiceover',))
+        self.assertEqual(features_for_page('/commentary'), (FULL_ACCESS_KEY,))
+        self.assertEqual(features_for_page('remix/'), (FULL_ACCESS_KEY,))
+        self.assertEqual(features_for_page('/voiceover'), (FULL_ACCESS_KEY,))
+        self.assertEqual(features_for_page('/voice_config'), (FULL_ACCESS_KEY,))
         self.assertEqual(features_for_page('/editor'), ())
 
 

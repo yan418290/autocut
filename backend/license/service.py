@@ -1,8 +1,9 @@
-"""授权状态服务：激活、联网校验、心跳保活与功能可用性判定。
+"""授权状态服务：激活、联网校验、心跳保活与整体授权判定。
 
-锁定策略（接入时确认）：必须联网才能使用功能。
-本地许可证只用于取得 license_key 与离线时的结构校验；只要心跳失败
-（网络不可达、服务端拒绝、授权被回收），三个功能立即全部锁定。
+整体授权（接入时确认）：一个授权码覆盖全部功能，不再读取服务端下发的
+feature_config 分项开关，只看许可证整体状态 —— 已激活、未到期、联网心跳通过
+即全部功能放行；只要心跳失败（网络不可达、服务端拒绝、授权被回收），全部功能
+立即锁定。
 """
 
 import logging
@@ -14,9 +15,9 @@ from typing import Any, Dict, Optional
 from backend.license import client as license_client
 from backend.license import store
 from backend.license.features import (
-    FEATURE_DESCRIPTIONS,
-    FEATURE_KEYS,
-    FEATURE_LABELS,
+    FULL_ACCESS_DESCRIPTION,
+    FULL_ACCESS_KEY,
+    FULL_ACCESS_LABEL,
     PAGE_ROUTES,
     features_for_page,
     features_for_path,
@@ -34,8 +35,6 @@ REASON_SERVER = "server_rejected"
 REASON_EXPIRED = "license_expired"
 REASON_SIGNATURE = "license_invalid"
 REASON_FINGERPRINT = "fingerprint_mismatch"
-REASON_NOT_ENTITLED = "feature_not_entitled"
-REASON_FEATURE_EXPIRED = "feature_expired"
 
 _REASON_MESSAGES = {
     REASON_OK: "",
@@ -46,8 +45,6 @@ _REASON_MESSAGES = {
     REASON_EXPIRED: "授权已到期，请续费后重新激活",
     REASON_SIGNATURE: "本地许可证校验失败，请重新激活",
     REASON_FINGERPRINT: "本机硬件与许可证绑定的设备不一致，请重新激活或先解绑",
-    REASON_NOT_ENTITLED: "当前授权未包含该功能，请联系客服开通",
-    REASON_FEATURE_EXPIRED: "该功能授权已到期，请联系客服续费",
 }
 
 
@@ -76,7 +73,6 @@ class LicenseService:
         self._lock = threading.RLock()
         self._config: Dict[str, Any] = {}
         self._payload: Optional[LicensePayload] = None
-        self._features: Dict[str, Dict[str, Any]] = {}
         self._reason: str = REASON_NOT_ACTIVATED
         self._detail: str = ""
         self._online_ok: bool = False
@@ -129,6 +125,8 @@ class LicenseService:
     def _load_local(self) -> Optional[LicensePayload]:
         text = store.read_license_text()
         if not text:
+            self._reason = REASON_NOT_ACTIVATED
+            self._detail = ""
             return None
         try:
             payload = verify_license_file(text)
@@ -151,52 +149,27 @@ class LicenseService:
         return _expired(payload.expires_at)
 
     # ------------------------------------------------------------------ 状态
-    def _rebuild_features(self) -> None:
-        payload = self._payload
-        base = {key: {"enabled": False, "entitled": False} for key in FEATURE_KEYS}
-        for key, entry in base.items():
-            entry["key"] = key
-            entry["label"] = FEATURE_LABELS.get(key, key)
-            entry["description"] = FEATURE_DESCRIPTIONS.get(key, "")
-            entry["expires_at"] = None
-            entry["reason"] = self._reason
-            entry["message"] = _message_for(self._reason, self._detail)
-
-        if payload is None:
-            self._features = base
-            return
-
-        for key, entry in base.items():
-            switch_on = payload.feature_switch_on(key)
-            entry["expires_at"] = payload.feature_expires_at.get(key) if switch_on else None
-            if not payload.feature_enabled(key):
-                # 开关未开通与开通后到期要区分提示，前者需要加购、后者需要续费
-                if not switch_on:
-                    entry["reason"] = REASON_NOT_ENTITLED
-                else:
-                    entry["reason"] = REASON_FEATURE_EXPIRED
-                entry["message"] = _message_for(entry["reason"])
-                continue
-            if not self._online_ok:
-                entry["reason"] = self._reason if self._reason != REASON_OK else REASON_NETWORK
-                entry["message"] = _message_for(entry["reason"], self._detail)
-                continue
-            entry["entitled"] = True
-            entry["enabled"] = True
-            entry["reason"] = REASON_OK
-            entry["message"] = ""
-        self._features = base
+    def _unlocked(self) -> bool:
+        """整体授权放行判定：授权校验关闭，或已激活 + 心跳通过 + 原因正常。"""
+        if not self.is_enabled():
+            return True
+        return bool(self._payload is not None and self._online_ok and self._reason == REASON_OK)
 
     def public_state(self) -> Dict[str, Any]:
         with self._lock:
             payload = self._payload
+            unlocked = self._unlocked()
             return {
                 "enabled": self.is_enabled(),
                 "activated": self._activated,
                 "online": self._online_ok,
-                "locked": not self._all_features_unlocked(),
-                "reason": self._reason,
-                "message": _message_for(self._reason, self._detail),
+                "unlocked": unlocked,
+                "locked": not unlocked,
+                "feature": FULL_ACCESS_KEY,
+                "label": FULL_ACCESS_LABEL,
+                "description": FULL_ACCESS_DESCRIPTION,
+                "reason": self._reason if not unlocked else REASON_OK,
+                "message": "" if unlocked else _message_for(self._reason, self._detail),
                 "server_url": self.server_url(),
                 "product_code": self.product_code(),
                 "hardware_fingerprint": get_hardware_fingerprint(),
@@ -204,55 +177,38 @@ class LicenseService:
                 "heartbeat_interval": self._next_interval or self.heartbeat_interval(),
                 "last_heartbeat_at": self._last_heartbeat_at,
                 "license": payload.to_public_dict() if payload else None,
-                "features": {key: dict(value) for key, value in self._features.items()},
-                "feature_keys": list(FEATURE_KEYS),
                 "page_routes": dict(PAGE_ROUTES),
             }
 
-    def _all_features_unlocked(self) -> bool:
-        return any(entry.get("enabled") for entry in self._features.values())
-
     def is_feature_enabled(self, key: str) -> bool:
         with self._lock:
-            if not self.is_enabled():
-                return True
-            entry = self._features.get(key)
-            return bool(entry and entry.get("enabled"))
+            return self._unlocked()
 
     def check_path(self, path: str) -> Dict[str, Any]:
-        """返回路径的授权判定：{'allowed': bool, 'feature': key|None, ...}
-
-        受保护端点可以要求多个功能（任一已授权即放行），未放行时归因到最能解释
-        当前状况的那个功能，供前端弹窗展示。
-        """
+        """返回路径的授权判定：整体授权只有一把锁，全部受保护路径统一放行/锁定。"""
         keys = features_for_path(path) or features_for_page(path)
         if not self.is_enabled() or not keys:
             return {"allowed": True, "feature": keys[0] if keys else None, "required_features": list(keys)}
         with self._lock:
-            entries = {key: dict(self._features.get(key) or {}) for key in keys}
-            global_reason = self._reason
-        for key in keys:
-            if entries[key].get("enabled"):
-                entry = entries[key]
-                return {
-                    "allowed": True,
-                    "feature": key,
-                    "required_features": list(keys),
-                    "feature_label": entry.get("label") or FEATURE_LABELS.get(key, key),
-                    "reason": REASON_OK,
-                    "message": "",
-                }
-        # 要求的功能都没解锁：按声明顺序归因到首要功能，其自身状态（未开通/已到期/
-        # 离线/未激活）已经由 _rebuild_features 算好，直接沿用即可。
-        chosen = keys[0]
-        entry = entries[chosen]
+            unlocked = self._unlocked()
+            reason = self._reason
+            detail = self._detail
+        if unlocked:
+            return {
+                "allowed": True,
+                "feature": FULL_ACCESS_KEY,
+                "required_features": [FULL_ACCESS_KEY],
+                "feature_label": FULL_ACCESS_LABEL,
+                "reason": REASON_OK,
+                "message": "",
+            }
         return {
             "allowed": False,
-            "feature": chosen,
-            "required_features": list(keys),
-            "feature_label": entry.get("label") or FEATURE_LABELS.get(chosen, chosen),
-            "reason": entry.get("reason") or global_reason,
-            "message": entry.get("message") or _message_for(global_reason, self._detail),
+            "feature": FULL_ACCESS_KEY,
+            "required_features": [FULL_ACCESS_KEY],
+            "feature_label": FULL_ACCESS_LABEL,
+            "reason": reason,
+            "message": _message_for(reason, detail),
         }
 
     # ------------------------------------------------------------------ 校验
@@ -261,37 +217,22 @@ class LicenseService:
         with self._lock:
             if not self.is_enabled():
                 self._reason = REASON_DISABLED
+                self._detail = ""
                 self._online_ok = True
                 self._payload = None
                 self._activated = False
-                # 关闭授权时全部功能放行
-                self._features = {
-                    key: {
-                        "key": key,
-                        "label": FEATURE_LABELS.get(key, key),
-                        "description": FEATURE_DESCRIPTIONS.get(key, ""),
-                        "enabled": True,
-                        "entitled": True,
-                        "expires_at": None,
-                        "reason": REASON_OK,
-                        "message": "",
-                    }
-                    for key in FEATURE_KEYS
-                }
                 return
             self._payload = self._load_local()
             self._activated = self._payload is not None
             if self._payload is None:
-                if self._reason == REASON_NOT_ACTIVATED and store.read_license_text():
-                    self._reason = REASON_SIGNATURE
                 self._online_ok = False
-            elif self._license_expired(self._payload):
+                return
+            if self._license_expired(self._payload):
                 self._reason = REASON_EXPIRED
                 self._online_ok = False
-            else:
-                self._online_ok = False  # 联网校验成功前一律不放行
-                self._reason = REASON_NETWORK
-            self._rebuild_features()
+                return
+            self._online_ok = False  # 联网校验成功前一律不放行
+            self._reason = REASON_NETWORK
 
     def check_online(self, *, reason_hint: str = "") -> bool:
         """联网校验：激活过则心跳，未激活则失败返回。"""
@@ -306,12 +247,10 @@ class LicenseService:
                 if self._reason == REASON_OK:
                     self._reason = REASON_NOT_ACTIVATED
                 self._online_ok = False
-                self._rebuild_features()
                 return False
             if self._license_expired(payload):
                 self._reason = REASON_EXPIRED
                 self._online_ok = False
-                self._rebuild_features()
                 return False
 
             response = license_client.heartbeat(
@@ -328,7 +267,6 @@ class LicenseService:
                 self._reason = REASON_NETWORK if (response.error or "").startswith("network") else REASON_SERVER
                 self._detail = response.message or response.code or ""
                 self._next_interval = min(self.heartbeat_interval(), 60)
-                self._rebuild_features()
                 logger.warning("授权心跳失败: %s %s", response.code, response.message)
                 return False
 
@@ -349,7 +287,6 @@ class LicenseService:
                     self._reason = REASON_SIGNATURE
                     self._detail = str(exc)
                     self._online_ok = False
-                    self._rebuild_features()
                     return False
             else:
                 self._payload = payload
@@ -357,13 +294,11 @@ class LicenseService:
             if self._license_expired(self._payload):
                 self._reason = REASON_EXPIRED
                 self._online_ok = False
-                self._rebuild_features()
                 return False
 
             self._online_ok = True
             self._reason = REASON_OK
             self._detail = reason_hint
-            self._rebuild_features()
             return True
 
     def activate(self, authorization_code: str, server_url: str = "") -> LicenseResult:
@@ -432,12 +367,9 @@ class LicenseService:
             self._online_ok = True
             self._reason = REASON_OK
             self._detail = ""
-            self._rebuild_features()
         state = self.public_state()
-        granted = [entry["label"] for entry in state["features"].values() if entry.get("enabled")]
-        message = "激活成功" + (f"，已开通：{'、'.join(granted)}" if granted else "，但该授权码未包含任何功能授权")
         self.start_heartbeat()
-        return LicenseResult(True, message, code=response.code, state=state)
+        return LicenseResult(True, "激活成功，全部功能已解锁", code=response.code, state=state)
 
     def deactivate(self) -> LicenseResult:
         store.clear()

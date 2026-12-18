@@ -1,30 +1,30 @@
-# 黑虎AI智剪 v3.4.11（预览：未正式发布）
+# 黑虎AI智剪 v3.4.13（预览：未正式发布）
 
-构建日期：2026-12-11
+构建日期：2026-12-18
 
 ## 本次改动
 
-- **接入 license-manager 按功能授权**：新增 `backend/license/` 客户端（激活、本地 RSA-PSS 验签、心跳、许可证本地存储）与 `/api/license/*` 接口，产品码 `HEIHU_AUTOCUT`，默认服务端 `https://oauth.blacktigerai.com`。
-- **三个功能独立开关**：`original_commentary` 原创剪辑解说、`remix_mode` 混剪模式、`ai_voiceover` AI 配音。服务端下发的 `feature_config` 逐功能判定，跨功能共用端点（如配音试听、编辑器智能剪辑、导出）任一授权即放行。
-- **拦截方式**：页面与入口照常渲染并显示未授权角标，点击触发激活弹窗；对应接口返回 `403 LICENSE_REQUIRED`，任务不启动。
+- **接入 license-manager 整体授权**：新增 `backend/license/` 客户端（激活、本地 RSA-PSS 验签、心跳、许可证本地存储）与 `/api/license/*` 接口，产品码 `HEIHU_AUTOCUT`，默认服务端 `https://oauth.blacktigerai.com`。
+- **一个授权码覆盖全部功能**：原创剪辑解说、混剪模式、AI 配音不再分功能授权。客户端完全忽略服务端下发的 `feature_config` / `feature_expires_at` 分项开关，只看许可证整体状态（已激活、未到期、联网心跳通过即全部放行）；旧版带三功能开关的授权码与新建不带 `features` 的授权码同样解锁。
+- **拦截方式**：页面与入口卡片照常渲染并显示「未授权」角标，整体未解锁时点击触发单一激活弹窗；受保护接口（`/api/commentary`、`/api/remix`、`/api/voiceover`、`/api/advanced/*`、`/api/ai/*`、`/api/local-voice-clone/*` 等原有受保护端点）统一返回 `403 LICENSE_REQUIRED`，载荷 `feature=full_access`、`feature_label=整体授权`、`required_features=["full_access"]`，任务不启动。
 - **必须联网**：无离线宽限期。本地即使存有合法签名的许可证文件，心跳失败（网络不可达或服务端拒绝）即锁定全部功能。
-- **服务端侧**：license-manager 新增迁移 `014_heihu_autocut_features.sql`，种子产品、五个卡种与三条功能目录，并附建授权码与激活请求示例。
+- **服务端侧**：license-manager 迁移 `014_heihu_autocut_features.sql` 更新为整体授权种子：种子产品与五个卡种、整体授权说明与建授权码/激活/心跳示例；建卡不再传 `features`，不再插入 `product_features` / `authorization_code_features` 功能目录，已存在的旧功能记录可保留且不影响客户端。
 - 许可证、公钥与本机配置不进入提交与发布包（`license_code/` 已加入 `.gitignore`；公钥只随安装包打包，验签不落用户数据目录）。
 
 ## 验证边界（务必区分）
 
-- **回归检查（自动化，已执行）**：新增 `tests/test_license_feature_guard.py`（20 项，unittest/pytest 均可跑）覆盖本地 RSA-PSS 验签的接受与拒绝路径、缺键即未开通、离线锁定、未授权归因、共用端点任一授权放行、心跳断开后重新锁定，以及端点/页面映射表。另在本机用 Flask test_client 做过一遍应用层检查（33 项，覆盖 `/api/license/*`、`before_request` 的 403 载荷、license.js 注入与页面仍可访问），全部通过；该脚本为临时验证脚本，未随包提交。这些是本机代码级与 HTTP 层检查，不是真实服务端验收。
-- **完整回归套件**：`pytest -q` 在本机 440 passed / 5 skipped / 97 subtests passed（约 46 秒），说明新增的 `before_request` 拦截层未破坏既有接口测试。
-- **安装包静态核对**：核对 PyInstaller 产物清单，确认 `backend.license.{client,features,fingerprint,service,store,verifier}` 与 `backend.api.license_api` 已入包，`_internal/config/` 含 `rsa_public_key.pem` 与带 `license` 段的 `config.yaml`，`cryptography/hazmat/bindings/_rust.pyd` 存在；**未做冻结运行态启动验证**（未双击或命令行启动打包后的 exe，也未在装机环境跑通激活流程）。
+- **回归检查（自动化，已执行）**：`tests/test_license_feature_guard.py`（23 项，unittest/pytest 均可跑）覆盖本地 RSA-PSS 验签的接受与拒绝路径、旧功能开关仍可解析、空 `feature_config` 接受、离线锁定全部受保护端点、在线时忽略 `feature_config` 分项（含旧码 `remix_mode=false` 与全 false/空配置）、心跳断开后重新锁定并恢复解锁、未激活归因、`public_state` 形状（无 `features` 字典、`unlocked/locked/feature/label/description/page_routes`）、以及原有全部受保护端点与页面路由均映射到 `full_access`。另在本机用临时 Flask `test_client` 脚本做过一遍应用层检查：`/api/license/status` 返回 `feature=full_access`、`label=整体授权`、无 `features` 字典；`/api/license/features` 仅返回单个整体授权项；未激活时 `POST /api/commentary/analyze` 返回 403 `LICENSE_REQUIRED`（`feature=full_access`、`required_features=["full_access"]`、`reason=not_activated`）。该临时脚本已删除，未随包提交。这些是本机代码级与 HTTP 层检查，不是真实服务端验收。
+- **完整回归套件**：`pytest -q` 在本机 443 passed / 5 skipped / 97 subtests passed（约 51 秒），说明整体授权拦截层未破坏既有接口测试。
+- **安装包静态核对**：核对 PyInstaller 产物清单，确认 `backend.license.{features,fingerprint,service,store,verifier,__init__}` 与 `backend.api.license_api` 已入包，`_internal/config/` 含 `rsa_public_key.pem` 与带 `license` 段的 `config.yaml`，`cryptography/hazmat/bindings/_rust.pyd` 存在；**未做冻结运行态启动验证**（未双击或命令行启动打包后的 exe，也未在装机环境跑通激活流程）。
 - **合成样片**：本次未生成新的合成渲染样片。
-- **真实整集验收**：**尚未执行**。本次改动只新增授权拦截层，未改动解说取证、写稿、渲染与导出逻辑；v3.4.10 的真实整集与剪映客户端人工验收结论不自动适用于本构建。
-- **真实服务端端到端激活与心跳**：**尚未验证**。构建机无法连接 license-manager（本地服务未运行、数据库不可达），因此授权码签发、激活绑定、心跳续期与到期锁定只在合成数据下验证。
+- **真实整集验收**：**尚未执行**。本次改动只涉及授权层，未改动解说取证、写稿、渲染与导出逻辑；v3.4.10 的真实整集与剪映客户端人工验收结论不自动适用于本构建。
+- **真实服务端端到端激活与心跳**：**尚未验证**。构建机无法连接 license-manager（本地服务未运行、数据库不可达），因此整体授权码签发、激活绑定、心跳续期与到期锁定只在合成数据下验证。
 - **人工验收确认人**：待指定。上述两项未完成前，本版本仅作为预览构建，不作为正式升级入口，也不绕过仓库钩子与必须的发布检查。
 
 ## 安装包
 
-- Windows 安装程序：`installer/release/windows/黑虎AI智剪-Setup-3.4.11.exe`（469.85 MB，SHA-256 `6F7CDB98714B03DA2E75D4D2D8434F2D2CE18A682EC6702CFA856016575D40EE`）。
-- 构建链：PyInstaller onedir（`installer/heihu.spec`）→ Inno Setup 6.3.3；产物内已确认包含 `backend.license.*` 六个模块、`backend.api.license_api`、`config/rsa_public_key.pem`（451 字节）与带 `license` 段的 `config/config.yaml`；包内不含 `license_code/`、转写、帧、素材或用户配置。
+- 安装包：由 GitHub Actions 构建的 v3.4.13 安装包（Windows exe 与 macOS arm64/x86_64 dmg），校验值见 Draft Release 的 `SHA256SUMS.txt`。
+- 构建链：PyInstaller onedir（`installer/heihu.spec`）→ Inno Setup 6.7.4；产物内已确认包含 `backend.license.*` 六个模块、`backend.api.license_api`、`config/rsa_public_key.pem`（451 字节）与带 `license` 段的 `config/config.yaml`；包内不含 `license_code/`、转写、帧、素材或用户配置。
 - 授权公钥随包分发且不落用户数据目录，避免被替换后绕过验签；升级安装沿用用户数据目录中的 `config.yaml`，因此服务端地址与产品码在代码内保留同样的默认值，老配置缺少 `license` 段时仍能正常激活。
 - 注册表卸载信息沿用 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\HeihuAISmartCut`，升级安装覆盖同一入口；用户数据目录不写入安装根目录。
 

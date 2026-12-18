@@ -262,9 +262,9 @@ def add_security_headers(response):
 
     return response
 
-# ==================== 功能级授权拦截 ====================
-# 三个功能（原创剪辑解说 / 混剪模式 / AI配音）按 license-manager 下发的
-# feature_config 分别放行；未授权功能的核心接口返回 403 LICENSE_REQUIRED。
+# ==================== 整体授权拦截 ====================
+# 一个授权码覆盖全部功能（原创剪辑解说 / 混剪模式 / AI配音），不再按
+# feature_config 分项放行；许可证整体未解锁时受保护接口返回 403 LICENSE_REQUIRED。
 
 def _build_license_service():
     from backend.license.service import get_license_service
@@ -289,7 +289,7 @@ license_service = _build_license_service()
 
 @app.before_request
 def enforce_feature_license():
-    """按功能拦截未授权的接口调用。"""
+    """按整体授权拦截未解锁的接口调用。"""
     if not LICENSE_ENABLED:
         return None
     path = request.path or ''
@@ -305,7 +305,7 @@ def enforce_feature_license():
     response = jsonify({
         'code': 403,
         'error_code': 'LICENSE_REQUIRED',
-        'msg': verdict.get('message') or '该功能未授权',
+        'msg': verdict.get('message') or '软件尚未授权，请输入授权码完成激活',
         'feature': feature,
         'feature_label': verdict.get('feature_label') or feature,
         'required_features': verdict.get('required_features') or ([feature] if feature else []),
