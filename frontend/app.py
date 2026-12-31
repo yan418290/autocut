@@ -1769,6 +1769,7 @@ def start_desktop_app():
 
             # 启动应用
             webview.start(debug=False)
+            logger.info('🖥️ 桌面窗口已关闭')
 
         except ImportError:
             logger.info('ℹ️ PyWebView未安装，使用浏览器模式')
@@ -2200,6 +2201,7 @@ def main():
 
         # 启动桌面应用
         start_desktop_app()
+        logger.info('✅ 桌面应用已退出，程序结束')
 
     except KeyboardInterrupt:
         logger.info('\n✅ 用户中断，程序退出')

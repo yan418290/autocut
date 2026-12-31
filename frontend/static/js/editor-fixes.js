@@ -143,4 +143,4 @@ window.addEventListener('load', () => {
         try { const data = await api('/api/projects?limit=10&order=desc&sort=updated_at'); list.innerHTML = (data.projects || []).map(p => `<div class="operation-btn p-3 glass-card rounded-xl cursor-pointer" onclick="openProject('${escapeHtml(p.id)}')"><p class="text-sm font-medium truncate">${escapeHtml(p.name)}</p></div>`).join(''); } catch (_) {}
     };
     window.loadRecentProjects();
-})();
+});
