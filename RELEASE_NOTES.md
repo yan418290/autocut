@@ -1,3 +1,25 @@
+# 黑虎AI智剪 v3.4.14（预览：未正式发布）
+
+构建日期：2026-12-31
+
+## 本次改动
+
+- **修复授权状态被本地复查重置（`48b59b1`）**：已激活且联网心跳通过的有效状态，不再被 `verify_local()` 本地复查降级为「无法连接授权服务器」。此前前端对 `/api/license/status` 的周期轮询会瞬间把状态打回 `network_unreachable · 功能已锁定`，导致页面加载弹出虚假授权对话框，且受保护接口（如 `/api/remix/smart-segment`、`/api/remix/detect-jianying-draft-dir`、`/api/voiceover/engines`）被 403 拦截。
+- **状态查询与心跳合并**：`GET /api/license/status` 改走 `service.status(force_online=refresh)`，到期（`_heartbeat_due`）时由轮询触发联网心跳；心跳线程改为「先校验再等待」。前端授权入口移除常驻锁标，未解锁时改为点击拦截（弹激活对话框）。
+- **修复编辑器脚本收尾语法错误**：`frontend/static/js/editor-fixes.js:146` 的 `})();` 会把 `window.addEventListener(...)` 的返回值当函数调用，每次加载编辑器/诊断页抛未捕获 TypeError，改为 `});`。
+- **补齐进程退出日志**：桌面窗口关闭与程序结束处在 `logs/app.log` 记录日志，避免进程静默退出无法排查（此前探索测试中 3 次无日志退出）。
+- **收录 12/23 存量配套改动**：新增 `frontend/static/js/draft.js`（各模板统一引入）、使用教程改为安装包双击安装说明（Windows exe / macOS dmg）、移除已被 `.github/workflows/build-installers.yml` 取代且无引用的 `installer/windows/build_windows.ps1`。
+
+## 验证边界（务必区分）
+
+- **回归检查（自动化，已执行）**：pytest 全量 **445 passed / 5 skipped / 97 subtests passed**（约 40 秒），含授权状态机新增回归测试（联网通过状态不被本地复查降级）。
+- **本机 GUI 探索测试（开发机实测，浏览器 + 桌面窗口双路径）**：授权解锁状态下连续 3 次普通状态轮询保持 `online=true / locked=false`；/remix 页不再弹授权对话框；此前被 403 的 `/api/voiceover/engines` 恢复 200；editor-fixes.js 控制台报错消失；主页/设置/混剪 7 步向导/配音/项目/素材库/编辑器/诊断页均无控制台错误。
+- **合成样片**：2×10s ffmpeg 合成素材经混剪向导端到端出片（目标 10s，ffprobe 实测 10.000000s），并验证「素材有效时长不足目标时长」按设计明确失败。仅验证混剪渲染链路，不替代真实整集验收。
+- **真实整集验收**：本次改动不涉及解说取证、写稿、渲染与导出逻辑；v3.4.10 的人工验收结论不自动适用于本构建。
+- **人工验收确认人**：待指定。上述结论仅适用于本构建对应的提交与平台，不外推到其他客户端和环境。
+
+---
+
 # 黑虎AI智剪 v3.4.13（预览：未正式发布）
 
 构建日期：2026-12-18
