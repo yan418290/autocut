@@ -4,11 +4,13 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
+import backend.license.client as license_client
 import backend.license.verifier as verifier
 from backend.license.features import (
     FULL_ACCESS_KEY,
@@ -243,6 +245,33 @@ class ServiceGuardTests(unittest.TestCase):
         self.assertFalse(state['locked'])
         self.assertEqual(state['reason'], 'ok')
         self.assertEqual(state['message'], '')
+
+    def test_local_status_recheck_keeps_online_unlock(self):
+        text = sign_text(make_inner(), self.key)
+        with mock.patch('backend.license.service.store.read_license_text', return_value=text), \
+             mock.patch('backend.license.service.verify_license_file',
+                        lambda t: verifier.verify_license_file(t, public_key_path=self.pub)):
+            self.set_online(True, 'ok')
+            self.service.verify_local()
+            self.assertTrue(self.service.check_path('/api/remix/start')['allowed'])
+            self.assertTrue(self.service.public_state()['online'])
+            self.assertTrue(self.service.public_state()['unlocked'])
+
+    def test_status_heartbeat_on_startup_unlocks_and_respects_interval(self):
+        text = sign_text(make_inner(), self.key)
+        response = license_client.ServerResponse(
+            ok=True, code='000000', data={'heartbeat_interval': 300, 'status': 'active'})
+        with mock.patch('backend.license.service.store.read_license_text', return_value=text), \
+             mock.patch('backend.license.service.verify_license_file',
+                        lambda t: verifier.verify_license_file(t, public_key_path=self.pub)), \
+             mock.patch.object(license_client, 'heartbeat', return_value=response) as heartbeat:
+            self.service._last_heartbeat_at = 0
+            state = self.service.status().state
+            self.assertTrue(state['unlocked'])
+            self.assertEqual(heartbeat.call_count, 1)
+            state = self.service.status().state
+            self.assertTrue(state['unlocked'])
+            self.assertEqual(heartbeat.call_count, 1)
 
 
 class FeatureMapTests(unittest.TestCase):

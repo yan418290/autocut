@@ -231,8 +231,10 @@ class LicenseService:
                 self._reason = REASON_EXPIRED
                 self._online_ok = False
                 return
-            self._online_ok = False  # 联网校验成功前一律不放行
-            self._reason = REASON_NETWORK
+            # 已联网校验通过的有效状态不能被每次本地复查清掉；只有尚未在线通过时才置为待联网。
+            if not self._online_ok or self._reason != REASON_OK:
+                self._online_ok = False
+                self._reason = REASON_NETWORK
 
     def check_online(self, *, reason_hint: str = "") -> bool:
         """联网校验：激活过则心跳，未激活则失败返回。"""
@@ -390,19 +392,25 @@ class LicenseService:
     def stop_heartbeat(self) -> None:
         self._stop.set()
 
+    def _heartbeat_due(self) -> bool:
+        if not self._last_heartbeat_at:
+            return True
+        interval = self._next_interval or self.heartbeat_interval()
+        return time.time() - self._last_heartbeat_at >= interval
+
     def _heartbeat_loop(self) -> None:
         while not self._stop.is_set():
-            wait = self._next_interval or self.heartbeat_interval()
-            if self._stop.wait(wait):
-                break
             try:
                 self.check_online()
             except Exception:  # 心跳线程不允许因异常退出
                 logger.exception("授权心跳异常")
+            wait = self._next_interval or self.heartbeat_interval()
+            if self._stop.wait(wait):
+                break
 
-    def status(self) -> LicenseResult:
+    def status(self, *, force_online: bool = False) -> LicenseResult:
         self.verify_local()
-        if self.is_enabled() and self._activated:
+        if self.is_enabled() and self._activated and (force_online or self._heartbeat_due()):
             self.check_online()
         return LicenseResult(True, "ok", state=self.public_state())
 

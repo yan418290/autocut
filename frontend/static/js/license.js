@@ -2,8 +2,8 @@
  * 黑虎AI智剪 - 整体授权前端（license-manager 接入）
  *
  * 一个授权码覆盖全部功能（原创剪辑解说 / 混剪模式 / AI配音），不再按
- * feature_config 分项判定。入口卡片/导航始终可见，整体未解锁时加锁；
- * 点击触发激活弹窗；后端 /api/* 返回 403 LICENSE_REQUIRED，这里统一捕获弹窗。
+ * feature_config 分项判定。入口卡片/导航正常显示，不加锁标；整体未解锁时
+ * 点击入口触发激活弹窗；后端 /api/* 返回 403 LICENSE_REQUIRED，这里统一捕获弹窗。
  * 必须联网：心跳失败即全部功能锁定，因此状态会周期性刷新。
  *
  * 本文件自包含（自带样式与弹窗），base.html / home.html / mode_select.html
@@ -23,16 +23,6 @@
 
     // -------------------------------------------------------------- 样式注入
     var CSS = [
-        '.hx-lock-badge{position:absolute;top:10px;right:10px;z-index:5;display:inline-flex;align-items:center;gap:5px;',
-        'padding:4px 9px;border-radius:999px;font-size:12px;line-height:1.4;pointer-events:none;',
-        'background:rgba(251,189,35,.16);color:#FBBD23;border:1px solid rgba(251,189,35,.4);',
-        'backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);}',
-        '.hx-lock-badge.hx-lock-open{background:rgba(54,211,153,.14);color:#36D399;border-color:rgba(54,211,153,.36);}',
-        '.hx-locked{position:relative;}',
-        '.hx-locked .hx-lock-veil{position:absolute;inset:0;z-index:4;border-radius:inherit;pointer-events:none;',
-        'background:linear-gradient(180deg,rgba(15,23,42,.10) 0%,rgba(15,23,42,.46) 100%);',
-        'box-shadow:inset 0 0 0 1px rgba(251,189,35,.24);}',
-        '.hx-nav-lock{display:inline-block;margin-left:6px;font-size:11px;color:#FBBD23;}',
         '.hx-mask{position:fixed;inset:0;z-index:99998;background:rgba(3,7,18,.72);',
         'backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);display:flex;align-items:center;',
         'justify-content:center;padding:20px;animation:hxFade .18s ease-out;}',
@@ -128,7 +118,7 @@
     }
 
     // -------------------------------------------------------------- 状态刷新
-    function refresh(markLocks) {
+    function refresh() {
         if (refreshing) return Promise.resolve(state);
         refreshing = true;
         return fetch(STATUS_URL, { credentials: 'same-origin', cache: 'no-store' })
@@ -137,7 +127,6 @@
                 refreshing = false;
                 if (json && json.code === 0 && json.data) {
                     state = json.data;
-                    if (markLocks !== false) applyLocks();
                     renderPill();
                 }
                 return state;
@@ -146,41 +135,6 @@
                 refreshing = false;
                 return state;
             });
-    }
-
-    function applyLocks() {
-        if (!state) return;
-        var nodes = document.querySelectorAll('a[href], [data-license-feature], [data-mode]');
-        Array.prototype.forEach.call(nodes, function (node) {
-            var key = node.getAttribute('data-license-feature') || routeFeature(node.getAttribute('href') || '');
-            if (!key) key = modeFeature(node.getAttribute('data-mode'));
-            if (!key) return;
-            node.setAttribute('data-license-feature', key);
-            var ok = isUnlocked();
-            var badge = node.querySelector(':scope > .hx-lock-badge');
-            var veil = node.querySelector(':scope > .hx-lock-veil');
-            if (ok) {
-                node.classList.remove('hx-locked');
-                if (veil) veil.remove();
-                if (badge) {
-                    badge.className = 'hx-lock-badge hx-lock-open';
-                    badge.innerHTML = '<i class="fa fa-check-circle"></i><span>已授权</span>';
-                }
-                return;
-            }
-            node.classList.add('hx-locked');
-            if (!veil) {
-                veil = document.createElement('span');
-                veil.className = 'hx-lock-veil';
-                node.appendChild(veil);
-            }
-            if (!badge) {
-                badge = document.createElement('span');
-                badge.className = 'hx-lock-badge';
-                node.appendChild(badge);
-            }
-            badge.innerHTML = '<i class="fa fa-lock"></i><span>未授权</span>';
-        });
     }
 
     function modeFeature(mode) {
@@ -315,8 +269,7 @@
             fetch('/api/license/verify', { method: 'POST', credentials: 'same-origin' })
                 .then(function (r) { return r.json(); })
                 .then(function (json) {
-                    return refresh(false).then(function () {
-                        applyLocks();
+                    return refresh().then(function () {
                         renderPill();
                         var d = json && json.data;
                         if (json && json.code === 0) feedback('校验通过，联网状态正常。', 'hx-ok');
@@ -394,8 +347,7 @@
                 var j = res.json || {};
                 if (res.status === 200 && j.code === 0) {
                     feedback(j.msg || '激活成功。', 'hx-ok');
-                    return refresh(false).then(function () {
-                        applyLocks();
+                    return refresh().then(function () {
                         renderPill();
                         setTimeout(closeModal, 700);
                         window.dispatchEvent(new CustomEvent('hxlicense:changed', { detail: state }));
@@ -451,8 +403,7 @@
                     if (resp && resp.status === 403) {
                         resp.clone().json().then(function (json) {
                             if (licenseBlocked(json)) {
-                                refresh(false).then(function () {
-                                    applyLocks();
+                                refresh().then(function () {
                                     renderPill();
                                     openModal();
                                 });
@@ -476,8 +427,7 @@
                     if (self.status === 403) {
                         var json = JSON.parse(self.responseText || '{}');
                         if (licenseBlocked(json)) {
-                            refresh(false).then(function () {
-                                applyLocks();
+                            refresh().then(function () {
                                 renderPill();
                                 openModal();
                             });

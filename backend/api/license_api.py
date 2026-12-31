@@ -31,11 +31,8 @@ def register_license_routes(app):
     @app.route('/api/license/status', methods=['GET'])
     def license_status():
         refresh = str(request.args.get('refresh', '')).lower() in {'1', 'true', 'yes'}
-        if refresh:
-            service.check_online()
-        else:
-            service.verify_local()
-        return jsonify({'code': 0, 'msg': 'success', 'data': service.public_state()})
+        result = service.status(force_online=refresh)
+        return jsonify({'code': 0, 'msg': 'success', 'data': result.state})
 
     @app.route('/api/license/activate', methods=['POST'])
     def license_activate():
