@@ -229,6 +229,19 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+      - name: 产物重命名为 ASCII
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd artifacts
+          # GitHub 会在服务端把 Release 资产名里的 CJK 字符整体剥离（实测
+          # 黑虎AI智剪-Setup-3.4.14.exe -> AI.-Setup-3.4.14.exe），因此上传前
+          # 统一改用仓库既有的 HeihuAIZhijian-* 命名；中文名只保留在发布说明里。
+          for f in 黑虎AI智剪-*; do
+            [ -e "$f" ] || { echo "未找到黑虎AI智剪-* 产物" >&2; exit 1; }
+            mv "$f" "HeihuAIZhijian-${f#黑虎AI智剪-}"
+          done
+          find . -maxdepth 1 -type f -printf '%f\n' | sort
       - name: 生成校验值与发布说明
         run: |
           set -euo pipefail
@@ -253,9 +266,9 @@ jobs:
 
           | 平台 | 文件 | 说明 |
           | --- | --- | --- |
-          | Windows 10/11 x64 | 黑虎AI智剪-Setup-{{VERSION}}.exe | 覆盖安装沿用原目录，只重写有变化的程序文件 |
-          | macOS Apple Silicon（M1/M2…） | 黑虎AI智剪-{{VERSION}}-arm64.dmg | 只能装在 arm64 的 Mac 上；无开发者证书，首次打开需右键“打开” |
-          | macOS Intel | 黑虎AI智剪-{{VERSION}}-x86_64.dmg | 只能装在 Intel 的 Mac 上；PyPI 已停止为 Intel macOS 发布新轮子，torch 锁 2.2.2、numpy 锁 1.x，opencv 等会自动降级，因此依赖版本与 arm64 包不一致（构建日志有逐项版本清单） |
+          | Windows 10/11 x64 | HeihuAIZhijian-Setup-{{VERSION}}.exe | 覆盖安装沿用原目录，只重写有变化的程序文件（GitHub 资产名不支持中文，程序名仍为「黑虎AI智剪」） |
+          | macOS Apple Silicon（M1/M2…） | HeihuAIZhijian-{{VERSION}}-arm64.dmg | 只能装在 arm64 的 Mac 上；无开发者证书，首次打开需右键“打开” |
+          | macOS Intel | HeihuAIZhijian-{{VERSION}}-x86_64.dmg | 只能装在 Intel 的 Mac 上；PyPI 已停止为 Intel macOS 发布新轮子，torch 锁 2.2.2、numpy 锁 1.x，opencv 等会自动降级，因此依赖版本与 arm64 包不一致（构建日志有逐项版本清单） |
 
           两个 macOS 镜像的构建机与产物架构都在流水线里用 lipo 校验过；`LSMinimumSystemVersion` 由 spec 声明为 11.0，尚未在真机逐版本验证。
 
